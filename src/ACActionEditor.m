@@ -212,7 +212,7 @@ static NSString *ACShortLabel(NSString *label) {
             tf.textColor = [UIColor colorWithWhite:0.13 alpha:1];   // 写死深色，暗色模式宿主里也可见
             tf.backgroundColor = [UIColor whiteColor];               // 写死白底，防暗色模式白底白字
             tf.font = [UIFont systemFontOfSize:12];
-            tf.clearButtonMode = UITextFieldClearButtonModeWhileEditing;
+            tf.clearButtonMode = UITextFieldViewModeWhileEditing;
             // 固定可见的左侧标签：不能只靠 placeholder，一旦框里有值 placeholder 就没了
             UILabel *tag = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 84, 26)];
             tag.text = [NSString stringWithFormat:@"%@ %@",
