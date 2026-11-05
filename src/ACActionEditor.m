@@ -164,14 +164,18 @@
 - (void)moveUp:(NSInteger)idx {
     if (idx <= 0) return;
     NSMutableArray *arr = [ACConfig shared].actions;
-    [arr exchangeObjectsAtIndexes:idx withObjectIndexes:idx - 1];
+    id tmp = arr[idx];
+    arr[idx] = arr[idx - 1];
+    arr[idx - 1] = tmp;
     [[ACConfig shared] saveCurrentIfNeeded];
     [self reload];
 }
 - (void)moveDown:(NSInteger)idx {
     NSMutableArray *arr = [ACConfig shared].actions;
     if (idx >= (NSInteger)arr.count - 1) return;
-    [arr exchangeObjectsAtIndexes:idx withObjectIndexes:idx + 1];
+    id tmp = arr[idx];
+    arr[idx] = arr[idx + 1];
+    arr[idx + 1] = tmp;
     [[ACConfig shared] saveCurrentIfNeeded];
     [self reload];
 }
