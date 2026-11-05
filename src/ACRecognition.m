@@ -177,8 +177,8 @@ static NSString *ACNormalizeLine(NSString *s) {
         unichar c = [s characterAtIndex:i];
         if (c >= 0xFF01 && c <= 0xFF5E) c -= 0xFEE0;          // 全角 → 半角
         if ([ACIgnoreChars() characterIsMember:c]) continue;
-        if (c == 'O' || c == 'o' || c == 'Q' || c == '〇') c = '0';
-        if (c == 'l' || c == 'I' || c == '丨' || c == '|') c = '1';
+        if (c == 'O' || c == 'o' || c == 'Q' || c == 0x3007) c = '0';   // 〇
+        if (c == 'l' || c == 'I' || c == 0x4E28 || c == '|') c = '1';    // 丨
         [out appendFormat:@"%C", c];
     }
     return out;
