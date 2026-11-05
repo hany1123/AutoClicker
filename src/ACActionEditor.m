@@ -20,6 +20,7 @@
     UILabel   *_titleLabel;
     UIWindow  *_pickWindow;
     void (^_pickCallback)(CGPoint p);
+    UIWindow  *_recordWindow;
     ACAction  *_recordingAction;
 }
 @end
@@ -189,6 +190,7 @@
 
 - (void)pickPoint:(void (^)(CGPoint p))cb {
     if (_pickWindow) return;
+    _host.hidden = YES;   // 藏起悬浮窗（悬浮球/设置面板/编辑器全部让开），露出目标 App
     CGRect b = [UIScreen mainScreen].bounds;
     UIWindow *w = [[UIWindow alloc] initWithFrame:b];
     w.windowLevel = (_host ? _host.windowLevel : UIWindowLevelAlert) + 10;
@@ -222,6 +224,7 @@
     void (^cb)(CGPoint) = _pickCallback;
     _pickCallback = nil;
     w.hidden = YES;
+    _host.hidden = NO;    // 恢复悬浮窗
     if (cb) cb(p);
 }
 
@@ -396,22 +399,58 @@
     _recordingAction = a;
     [ACRecorder shared].events = [NSMutableArray array];
     [[ACRecorder shared] startRecording];
-    // 藏起编辑器，让用户去屏幕上操作；点悬浮球结束录制
-    _mask.hidden = YES;
-    _titleLabel.text = @"⏺ 录制中…操作完点悬浮球停止";
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:nil
-        message:@"已开始录制你的触摸操作。\n操作完成后点悬浮球（会变成 ⏹）结束。"
-        preferredStyle:UIAlertControllerStyleAlert];
-    [ac addAction:[UIAlertAction actionWithTitle:@"开始" style:UIAlertActionStyleDefault handler:nil]];
-    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+    _host.hidden = YES;          // 藏起悬浮窗全部内容，露出目标 App 让用户操作
+    [self showRecordBar];
+}
+
+// 录制期间只留一个顶部小条（含停止按钮），不遮挡操作区域
+- (void)showRecordBar {
+    if (_recordWindow) return;
+    CGRect b = [UIScreen mainScreen].bounds;
+    UIWindow *w = [[UIWindow alloc] initWithFrame:CGRectMake(0, 60, b.size.width, 64)];
+    w.windowLevel = UIWindowLevelAlert + 200;
+    w.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.65];
+    w.layer.cornerRadius = 14;
+    w.clipsToBounds = YES;
+    w.rootViewController = [[UIViewController alloc] init];
+    w.hidden = NO;
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) { w.windowScene = (UIWindowScene *)scene; break; }
+        }
+    }
+    UILabel *lb = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, 180, 64)];
+    lb.text = @"⏺ 录制中…\n去屏幕上做你想录的操作";
+    lb.textColor = [UIColor whiteColor];
+    lb.font = [UIFont systemFontOfSize:12];
+    lb.numberOfLines = 2;
+    [w addSubview:lb];
+    UIButton *stop = [UIButton buttonWithType:UIButtonTypeSystem];
+    stop.frame = CGRectMake(b.size.width - 140, 12, 124, 40);
+    [stop setTitle:@"⏹ 停止录制" forState:UIControlStateNormal];
+    [stop setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [stop setTitleColor:[UIColor colorWithWhite:0.9 alpha:1] forState:UIControlStateHighlighted];
+    stop.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+    stop.backgroundColor = [UIColor colorWithRed:0.85 green:0.29 blue:0.29 alpha:1];
+    stop.layer.cornerRadius = 9;
+    [stop addTarget:self action:@selector(stopRecordingTapped) forControlEvents:UIControlEventTouchUpInside];
+    [w addSubview:stop];
+    _recordWindow = w;
+}
+
+- (void)stopRecordingTapped {
+    [[ACRecorder shared] stopRecording];
+    [[NSNotificationCenter defaultCenter] postNotificationName:kACNotifyEditorRecordDone object:nil];
 }
 
 - (void)recordFinished {
     if (!_recordingAction) return;
+    _recordWindow.hidden = YES;
+    _recordWindow = nil;
+    _host.hidden = NO;           // 恢复悬浮窗
     _recordingAction.recordEvents = [[ACRecorder shared].events mutableCopy] ?: [NSMutableArray array];
     ACLog(@"录制完成，共 %lu 个事件", (unsigned long)_recordingAction.recordEvents.count);
     [[ACConfig shared] saveCurrentIfNeeded];
-    _mask.hidden = NO;
     [self reload];
     _recordingAction = nil;
 }
