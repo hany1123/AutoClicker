@@ -11,32 +11,51 @@
 #import "ACSettingsPanel.h"
 #import "ACActionEditor.h"
 
-#pragma mark - 事件透传窗口
-// 关键：只有触摸落在"可交互子视图"（悬浮球/菜单/弹窗容器）内时才让本窗口接收，
-// 其余区域 pointInside 返回 NO，事件自动落到下层目标 App 的窗口。
-// 不能用"hitTest 返回 nil"的方式实现穿透——rootViewController 的全屏视图会吞掉触摸。
-//
-// 【重要】canBecomeKeyWindow 必须返回 NO：
-// 原版连点器的面板把触摸路由给 keyWindow；如果我们抢到 keyWindow，
-// 原版会把全部触摸转发进我们的窗口，再被 pointInside 拒收——
-// 结果就是"只能点我们的插件，屏幕和原版面板全点不了"（实测症状）。
-@interface ACPassthroughWindow : UIWindow
+#pragma mark - 事件透传窗口（v3：直接覆写 hitTest）
+// 【为什么重写】只覆写 pointInside 在真机上无效：UIWindow 自身重写过 hitTest，
+// 未必经过可覆写的 pointInside；而且 UIView 默认 hitTest 在无子视图命中时返回 self，
+// 窗口本身就会把触摸吞掉。这里自己完整实现 hitTest：
+//   · 命中我们的可交互子视图（悬浮球/菜单/遮罩）→ 返回那个视图
+//   · 其它位置 → 返回 nil（绝不返回 self），UIApplication 会继续找下层窗口
+// 另外 canBecomeKeyWindow 默认 NO（原版面板把触摸路由给 keyWindow，我们不能抢），
+// 编辑窗口把 acAllowKey 打开以支撑输入框键盘。
+NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/复制）
+
+@interface ACHitTestWindow : UIWindow
+@property (nonatomic, assign) BOOL acAllowKey;   // 是否允许成为 keyWindow
 @end
-@implementation ACPassthroughWindow
-- (BOOL)canBecomeKeyWindow { return NO; }
+@implementation ACHitTestWindow
+- (BOOL)canBecomeKeyWindow { return self.acAllowKey; }
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
-    for (UIView *sub in self.subviews) {
+    if (self.hidden || !self.userInteractionEnabled || self.alpha < 0.01f) return NO;
+    for (UIView *sub in [self.subviews reverseObjectEnumerator]) {
         if (sub.hidden || sub.alpha < 0.01f || !sub.userInteractionEnabled) continue;
-        CGPoint p = [self convertPoint:point toView:sub];
-        if ([sub pointInside:p withEvent:event]) return YES;
+        if ([sub pointInside:[self convertPoint:point toView:sub] withEvent:event]) return YES;
     }
     return NO;
+}
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (self.hidden || !self.userInteractionEnabled || self.alpha < 0.01f) return nil;
+    UIView *result = nil;
+    for (UIView *sub in [self.subviews reverseObjectEnumerator]) {
+        if (sub.hidden || sub.alpha < 0.01f || !sub.userInteractionEnabled) continue;
+        UIView *hit = [sub hitTest:[self convertPoint:point toView:sub] withEvent:event];
+        if (hit) { result = hit; break; }
+    }
+    // 诊断：记录最近若干次命中判定，供用户截图/复制回报
+    if (gACHitDiag) {
+        if (gACHitDiag.length > 4000) [gACHitDiag setString:@""];
+        [gACHitDiag appendFormat:@"%@ (%.0f,%.0f) → %@\n",
+         self.acAllowKey ? @"编辑窗" : @"悬浮窗", point.x, point.y,
+         result ? NSStringFromClass([result class]) : @"nil→下层窗口"];
+    }
+    return result;   // ★ 关键：绝不返回 self
 }
 @end
 
 @interface ACFloatingPanel () <UIGestureRecognizerDelegate> {
-    ACPassthroughWindow *_window;
-    UIWindow    *_editingWindow;   // 设置/编辑专用（可成为 keyWindow）
+    ACHitTestWindow *_window;
+    ACHitTestWindow *_editingWindow;   // 设置/编辑专用（acAllowKey=YES，输入框可弹键盘）
     UIButton   *_ball;
     UIView     *_menu;
     UILabel    *_status;
@@ -46,11 +65,17 @@
     CGPoint    _ballCenterBeforeDrag;
     BOOL       _menuShown;
     BOOL       _tempHidden;
+    NSInteger  _volCount;          // 无UI模式下连按音量键唤出设置
+    NSTimeInterval _lastVolTime;
 }
 @property (nonatomic, strong) NSTimer *trailCleanupTimer;
 @end
 
 @implementation ACFloatingPanel
+
++ (void)initialize {
+    if (self == [ACFloatingPanel class] && !gACHitDiag) gACHitDiag = [NSMutableString string];
+}
 
 + (instancetype)shared {
     static ACFloatingPanel *s = nil;
@@ -74,6 +99,20 @@
 }
 
 - (void)volumeKeyPressed:(NSNotification *)n {
+    // 【无UI模式逃生口】连续 3 次音量键（3 秒内）唤出设置面板，否则没窗口就再也改不了配置
+    if (!_window && [ACConfig shared].headlessMode) {
+        NSTimeInterval now = [[NSProcessInfo processInfo] systemUptime];
+        if (now - _lastVolTime > 3.0) _volCount = 0;
+        if (now - _lastVolTime > 0.35) _volCount++;   // 去抖：一次按键常发两条通知
+        _lastVolTime = now;
+        if (_volCount >= 3) {
+            _volCount = 0;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [[ACSettingsPanel shared] showInWindow:[self editingWindow]];
+                [self flashToast:@"音量三连击：已唤出设置"];
+            });
+        }
+    }
     if (![ACConfig shared].volumeKeyStop) return;
     if (![ACTaskRunner shared].running) return;   // 没在执行就不打扰
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -85,9 +124,17 @@
 
 - (void)show {
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (!gACHitDiag) gACHitDiag = [NSMutableString string];
+        // 【无UI模式】干脆不创建任何窗口：触摸 100% 归宿主 App / 原版面板。
+        // 配置先在有 UI 时设好，打开本开关后重启 App 生效；连按 3 次音量键可唤出设置。
+        if ([ACConfig shared].headlessMode) {
+            ACLog(@"无UI模式：未创建悬浮窗口（用音量键三连击唤出设置）");
+            return;
+        }
         if (self->_window) { [self applyStyle]; [self updateState]; return; }
         CGRect bounds = [UIScreen mainScreen].bounds;
-        self->_window = [[ACPassthroughWindow alloc] initWithFrame:bounds];
+        self->_window = [[ACHitTestWindow alloc] initWithFrame:bounds];
+        self->_window.acAllowKey = NO;
         // 级别压到 alert 之下：让原版面板窗口（alert 级）叠在我们之上，
         // 我们只压宿主 App 的普通窗口。这样点原版面板时它的窗口先收到触摸。
         self->_window.windowLevel = UIWindowLevelAlert - 1;
@@ -299,12 +346,16 @@
 // 普通 UIWindow（可成为 keyWindow，UITextField 才能弹键盘）。
 // 悬浮窗口本身永不成为 keyWindow，否则会抢走原版面板的触摸路由。
 - (UIWindow *)editingWindow {
+    if (!gACHitDiag) gACHitDiag = [NSMutableString string];
     if (!_editingWindow) {
         CGRect bounds = [UIScreen mainScreen].bounds;
-        _editingWindow = [[UIWindow alloc] initWithFrame:bounds];
+        _editingWindow = [[ACHitTestWindow alloc] initWithFrame:bounds];
+        _editingWindow.acAllowKey = YES;   // 输入框需要键盘
         _editingWindow.windowLevel = UIWindowLevelAlert + 50;
         _editingWindow.backgroundColor = [UIColor clearColor];
         _editingWindow.rootViewController = [[UIViewController alloc] init];
+        // rootVC 的全屏 view 绝不能拦截触摸，否则设置面板关掉后窗口仍吞事件
+        _editingWindow.rootViewController.view.userInteractionEnabled = NO;
         if (@available(iOS 13.0, *)) {
             for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
                 if ([scene isKindOfClass:[UIWindowScene class]]) {
@@ -366,7 +417,9 @@
     [ac addAction:[UIAlertAction actionWithTitle:@"保存当前配置为脚本" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *a) { [self askScriptName]; }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    UIViewController *vc = _window.rootViewController;
+    // 用宿主 App 的窗口呈现，不碰我们自己的窗口（无UI模式下也能用）
+    UIViewController *vc = [UIApplication sharedApplication].keyWindow.rootViewController;
+    if (!vc) vc = [self editingWindow].rootViewController;
     ac.popoverPresentationController.sourceView = _ball;
     [vc presentViewController:ac animated:YES completion:nil];
 }
@@ -383,7 +436,10 @@
         else ACLog(@"保存失败：%@", err.localizedDescription);
     }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [_window.rootViewController presentViewController:ac animated:YES completion:nil];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    UIViewController *vc = [UIApplication sharedApplication].keyWindow.rootViewController;
+    if (!vc) vc = [self editingWindow].rootViewController;
+    [vc presentViewController:ac animated:YES completion:nil];
 }
 
 #pragma mark - 拖动 / 边缘吸附

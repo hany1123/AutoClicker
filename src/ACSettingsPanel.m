@@ -270,6 +270,10 @@ static char kACFieldKey;
 
     [self buttonRow:@"🔍 原版引擎诊断（在原版手动执行一次后查看）" action:^(UIView *v) {
         NSString *text = [ACOriginalBridge diagnosticText];
+        NSString *hit = gACHitDiag.length
+            ? [NSString stringWithFormat:@"\n\n===== 窗口命中记录 =====\n%@", gACHitDiag]
+            : @"\n\n===== 窗口命中记录 =====\n（空）";
+        text = [text stringByAppendingString:hit];
         UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"原版引擎诊断"
             message:text.length > 1500
                 ? [[text substringToIndex:1500] stringByAppendingString:@"\n…（点「复制」看全部）"]
@@ -286,6 +290,10 @@ static char kACFieldKey;
     }];
 
     [self section:@"⑤  辅助功能（复刻原版）"];
+    [self switchRow:@"🛡 无 UI 模式（重启 App 后生效）" on:c.headlessMode changed:^(UIView *v) {
+        [ACConfig shared].headlessMode = [(UISwitch *)v isOn];
+        [[ACFloatingPanel shared] flashToast:@"重启 App 后生效；无 UI 时连按 3 次音量键可唤出设置"];
+    }];
     [self switchRow:@"执行时显示点击位置（红色准星）" on:c.showTapMarker changed:^(UIView *v) { [ACConfig shared].showTapMarker = [(UISwitch *)v isOn]; }];
     [self switchRow:@"防录屏防截屏（被捕获时隐藏内容）" on:c.antiCapture changed:^(UIView *v) { [ACConfig shared].antiCapture = [(UISwitch *)v isOn]; }];
     [self switchRow:@"广告加速（AVPlayer 16 倍速）" on:c.adSpeed changed:^(UIView *v) { [ACConfig shared].adSpeed = [(UISwitch *)v isOn]; }];
@@ -305,7 +313,9 @@ static char kACFieldKey;
                  "1. 动作在原版悬浮面板里配置（原版功能照常用）\n"
                  "2. 在原版里手动执行一次（捕获原版执行器）\n"
                  "3. 打开随启动自动执行 → 以后 App 启动自动开跑\n\n"
-                 "若本插件动作列表非空则执行本插件的动作，为空则重跑原版当前配置。\n"
+                 "若屏幕/原版面板仍点不动：打开「无 UI 模式」并重启 App，\n"
+                 "插件不再创建任何窗口，触摸 100% 归宿主和原版；\n"
+                 "无 UI 时连按 3 次音量键可唤出设置面板。\n"
                  "任何时刻按音量键或点悬浮球即可急停。";
     [_scroll addSubview:note];
     _y += 96;

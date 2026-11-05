@@ -25,6 +25,7 @@
 @property (nonatomic, assign) BOOL   showTapMarker;   // 执行时在点击位置显示准星光标
 @property (nonatomic, assign) NSInteger injectChannel;  // 0=UITouch 1=全局派发 2=HID入队(推荐)
 @property (nonatomic, assign) NSInteger roundIntervalMs; // 每轮动作之间的间隔（毫秒）
+@property (nonatomic, assign) BOOL   headlessMode;   // 无UI模式：不创建悬浮窗口，触摸100%归宿主/原版
 
 // ---------- 原版设置项 ----------
 @property (nonatomic, assign) BOOL   antiCapture;

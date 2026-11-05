@@ -55,6 +55,7 @@ static NSString * const kACKeyShowTapMarker  = @"LBB5_执行时显示点击标�
 static NSString * const kACKeyVolumeStop         = @"LBB5_音量键急停";
 static NSString * const kACKeyInjectChannel      = @"LBB5_注入通道";            // 0=UITouch 1=全局派发 2=HID入队(推荐)
 static NSString * const kACKeyRoundInterval      = @"LBB5_每轮间隔毫秒";        // 每执行完一轮动作后的停顿
+static NSString * const kACKeyHeadless           = @"LBB5_无界面模式";          // 不创建悬浮窗口，触摸100%归宿主/原版
 
 // ---------- 通知 ----------
 static NSString * const kACNotifyRunnerState     = @"LBB5_整体任务执行状态变更通知";
@@ -70,6 +71,8 @@ extern double gACDiagDeadline;
 
 // 原版引擎诊断 dump（定义于 ACOriginalBridge.m）
 extern NSMutableString *gACOriginalDiag;
+// 窗口 hitTest 穿透诊断（定义于 ACFloatingPanel.m）
+extern NSMutableString *gACHitDiag;
 
 // ---------- 动作类型（与原版 __ustring 中的九个名称一一对应） ----------
 typedef NS_ENUM(NSInteger, ACActionType) {
