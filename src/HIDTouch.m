@@ -280,16 +280,14 @@ static inline int ACRawTypeForPhase(ACTouchPhase phase) {
     }
 }
 
-- (ACHIDEventRef)buildDigitizerEvent:(ACTouchPhase)phase point:(CGPoint)point
-                               scale:(CGFloat)s touchID:(NSUInteger)tid
-                          senderID:(BOOL)useSender {
-    uint64_t ts = mach_absolute_time();
-    double x = (double)(point.x * s), y = (double)(point.y * s);
-    int rawType = ACRawTypeForPhase(phase);
-    BOOL touching = (rawType != 0);
-    // 原版 finger 槽位 1~9（index=identity=槽位+1）
-    uint32_t slot = (uint32_t)(tid % 8) + 1;
+// 原版的 parent（手型容器）是进程级单例：创建一次永不重建，
+// 每次 down/move/up 都往同一个 parent 上 append 新的 finger。
+// 系统靠它把 down/up 关联到同一只"手"——我们之前每次新建 parent 是关键差异之一。
+static ACHIDEventRef sACParentEvent = NULL;
 
+- (ACHIDEventRef)ensureParentEvent {
+    if (sACParentEvent) return sACParentEvent;
+    uint64_t ts = mach_absolute_time();
     // 父事件（手型容器）：transducerType=0x23, index=0, identity=0,
     // eventMask=Touch(2), buttonMask=0, 坐标压力全 0, range=0, touch=1
     ACHIDEventRef parent = _createDigitizer(kCFAllocatorDefault, ts,
@@ -297,7 +295,6 @@ static inline int ACRawTypeForPhase(ACTouchPhase phase) {
         0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
         (uint8_t)0, (uint8_t)1);
     if (!parent) return NULL;
-
     if (_setInt) {
         // 原版创建 parent 后立即设置的 4 个字段（digitizer 页 0xb）
         _setInt(parent, kACFieldIsDisplayIntegrated, 1);   // 屏幕集成触摸（缺了必被丢）
@@ -305,6 +302,23 @@ static inline int ACRawTypeForPhase(ACTouchPhase phase) {
         _setInt(parent, kACFieldDigitizerType4, 1);
         _setInt(parent, kACFieldDigitizerType5, 1);
     }
+    sACParentEvent = parent;
+    return sACParentEvent;
+}
+
+// 每次 down/move/up：确保 parent → 创建 finger（新时间戳）→ append 到同一个 parent
+- (ACHIDEventRef)buildDigitizerEvent:(ACTouchPhase)phase point:(CGPoint)point
+                               scale:(CGFloat)s touchID:(NSUInteger)tid
+                          senderID:(BOOL)useSender {
+    ACHIDEventRef parent = [self ensureParentEvent];
+    if (!parent) return NULL;
+
+    uint64_t ts = mach_absolute_time();
+    double x = (double)(point.x * s), y = (double)(point.y * s);
+    int rawType = ACRawTypeForPhase(phase);
+    BOOL touching = (rawType != 0);
+    // 原版 finger 槽位 1~10（index=identity=槽位）
+    uint32_t slot = (uint32_t)(tid % 9) + 1;
 
     // 子 finger 事件：index=identity=slot, eventMask=7 固定全掩码,
     // x/y, z=0, tipPressure=0, twist=0, range=touch=isTouch, options=0
@@ -320,20 +334,18 @@ static inline int ACRawTypeForPhase(ACTouchPhase phase) {
         _appendEvent(parent, finger);
         CFRelease(finger);
     }
-    if (useSender && _setSender) _setSender(parent, kACSenderID);
-    return parent;
+    return parent;   // 单例，不释放
 }
 
 // 原版 sendEvent(event, contextId) 的完整复刻：
-//   contextId != 0（按下/移动）：BKSHIDEventSetDigitizerInfo 绑窗口 → _enqueueHIDEvent: 入队
-//   之后一律：SetSenderID(0xdefacedbeeffece5) → IOHIDEventSystemClientDispatchEvent
-- (void)dispatchHIDEvent:(ACHIDEventRef)parent phase:(ACTouchPhase)phase {
+//   down/move/up 全部：BKSHIDEventSetDigitizerInfo 绑窗口 → _enqueueHIDEvent: 入队
+//                     → SetSenderID(0xdefacedbeeffece5) → IOHIDEventSystemClientDispatchEvent
+//   （原版 up 事件同样绑 ctx 入队——ctx 取自槽位记录，同一窗口）
+- (void)dispatchHIDEvent:(ACHIDEventRef)parent {
     uint32_t contextId = 0;
-    if (phase != ACTouchPhaseEnded) {
-        UIWindow *w = [self hostWindowForInjection];
-        if (w && [w respondsToSelector:@selector(_contextId)]) {
-            contextId = (uint32_t)[(id)w _contextId];
-        }
+    UIWindow *w = [self hostWindowForInjection];
+    if (w && [w respondsToSelector:@selector(_contextId)]) {
+        contextId = (uint32_t)[(id)w _contextId];
     }
     if (contextId != 0) {
         if (_bksInfo) _bksInfo(parent, contextId, 0, 0, NULL, 0.0, 0.f);
@@ -354,8 +366,7 @@ static inline int ACRawTypeForPhase(ACTouchPhase phase) {
                                                scale:self.coordinateScale touchID:tid
                                             senderID:YES];
     if (!parent) return;
-    [self dispatchHIDEvent:parent phase:phase];
-    CFRelease(parent);
+    [self dispatchHIDEvent:parent];
 }
 
 #pragma mark - 通道 2：HID 入队 + 派发（原版同款，推荐）
@@ -369,8 +380,7 @@ static inline int ACRawTypeForPhase(ACTouchPhase phase) {
                                                scale:self.coordinateScale touchID:tid
                                             senderID:YES];
     if (!parent) return;
-    [self dispatchHIDEvent:parent phase:phase];
-    CFRelease(parent);
+    [self dispatchHIDEvent:parent];
 }
 
 #pragma mark - 统一入口
