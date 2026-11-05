@@ -232,10 +232,10 @@ static NSString * const kACVolumeChangedNotification = @"AVSystemController_Syst
                               completion:(void (^)(BOOL ready))completion {
     __weak typeof(self) weak = self;
     __block NSInteger tried = 0;
-    __block void (^check)(void);
-    check = ^{
-        __strong typeof(weak) self = weak;
-        if (!self || self->_generation != gen) return;
+    // 用主线程 NSTimer 轮询，block 内通过参数 t 引用自身，避免递归 block 的保留环
+    NSTimer *timer = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *t) {
+        __strong typeof(weak) strongSelf = weak;
+        if (!strongSelf || strongSelf->_generation != gen) { [t invalidate]; return; }
         BOOL ready = NO;
         UIApplication *app = [UIApplication sharedApplication];
         if ([app respondsToSelector:@selector(keyWindow)] && app.keyWindow) ready = YES;
@@ -246,13 +246,13 @@ static NSString * const kACVolumeChangedNotification = @"AVSystemController_Syst
                 }
             }
         }
-        if (ready) { completion(YES); return; }
         tried++;
-        if (tried * 10 >= max * 100) { completion(NO); return; }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), check);
-    };
-    dispatch_async(dispatch_get_main_queue(), check);
+        if (ready || tried >= max * 10) {
+            [t invalidate];
+            completion(ready);
+        }
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
 }
 
 - (void)countdown:(double)seconds actions:(NSArray<ACAction *> *)actions repeat:(NSInteger)repeat
@@ -263,23 +263,20 @@ static NSString * const kACVolumeChangedNotification = @"AVSystemController_Syst
     [self setPhase:ACAutoStartPhaseCountdown
               text:showTip ? [NSString stringWithFormat:@"%ld 秒后自动执行（点悬浮球可取消）", (long)left] : @"准备自动执行…"];
 
-    __block void (^tick)(void);
-    tick = ^{
-        __strong typeof(weak) self = weak;
-        if (!self || self->_generation != gen) return;
+    NSTimer *timer = [NSTimer timerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
+        __strong typeof(weak) strongSelf = weak;
+        if (!strongSelf || strongSelf->_generation != gen) { [t invalidate]; return; }
         left--;
-        self.countdownLeft = MAX(0, left);
+        strongSelf.countdownLeft = MAX(0, left);
         if (left <= 0) {
-            [self fireWithActions:actions repeat:repeat generation:gen];
+            [t invalidate];
+            [strongSelf fireWithActions:actions repeat:repeat generation:gen];
             return;
         }
-        if (showTip) [self setPhase:ACAutoStartPhaseCountdown
-                               text:[NSString stringWithFormat:@"%ld 秒后自动执行（点悬浮球可取消）", (long)left]];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), tick);
-    };
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), tick);
+        if (showTip) [strongSelf setPhase:ACAutoStartPhaseCountdown
+                                     text:[NSString stringWithFormat:@"%ld 秒后自动执行（点悬浮球可取消）", (long)left]];
+    }];
+    [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
 }
 
 - (void)fireWithActions:(NSArray<ACAction *> *)actions repeat:(NSInteger)repeat generation:(NSUInteger)gen {
@@ -290,8 +287,10 @@ static NSString * const kACVolumeChangedNotification = @"AVSystemController_Syst
               text:[NSString stringWithFormat:@"已自动开始：%lu 个动作", (unsigned long)actions.count]];
     [[ACTaskRunner shared] startWithActions:actions overallRepeat:MAX(0, repeat)];
     // 3 秒后回到空闲态，避免悬浮球一直显示"已启动"
+    __weak typeof(self) weak = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self->_generation == gen) [self setPhase:ACAutoStartPhaseIdle text:@""];
+        __strong typeof(weak) strongSelf = weak;
+        if (strongSelf && strongSelf->_generation == gen) [strongSelf setPhase:ACAutoStartPhaseIdle text:@""];
     });
 }
 
