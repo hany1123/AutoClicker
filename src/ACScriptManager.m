@@ -93,10 +93,11 @@
 
 - (void)reload {
     _names = [[ACConfig shared] scriptNames];
+    NSString *def = [ACConfig shared].defaultScriptName;
     NSString *autoName = [ACConfig shared].autoStartScriptName;
-    _title.text = [NSString stringWithFormat:@"脚本管理（%lu 个）%@",
-                   (unsigned long)_names.count,
-                   autoName.length ? [NSString stringWithFormat:@" · 自启:%@", autoName] : @""];
+    _title.text = [NSString stringWithFormat:@"脚本管理（%lu 个）· 默认:%@",
+                   (unsigned long)_names.count, def.length ? def : @"未设置"];
+    if (autoName.length) _title.text = [_title.text stringByAppendingFormat:@" · 自启:%@", autoName];
     [_table reloadData];
 }
 
@@ -129,13 +130,16 @@
         NSDictionary *raw = [[ACConfig shared] loadScriptRaw:name error:nil] ?: @{};
         NSArray *acts = ACArr(raw, @"动作列表", @"actions");
         BOOL isAuto = [name isEqualToString:[ACConfig shared].autoStartScriptName];
-        c.textLabel.text = [NSString stringWithFormat:@"%@ %@", isAuto ? @"★" : @"📄", name];
-        c.detailTextLabel.text = [NSString stringWithFormat:@"%lu 个动作 · 整体 %ld 次 · 每轮 %ldms · 停止词 %lu 个",
+        BOOL isDef  = [name isEqualToString:[ACConfig shared].defaultScriptName];
+        NSString *mark = isDef ? (isAuto ? @"⭐🚀" : @"⭐") : (isAuto ? @"🚀" : @"📄");
+        c.textLabel.text = [NSString stringWithFormat:@"%@ %@", mark, name];
+        c.detailTextLabel.text = [NSString stringWithFormat:@"%lu 个动作 · 整体 %ld 次 · 每轮 %ldms · 停止词 %lu 个%@",
             (unsigned long)acts.count,
             (long)ACNum(raw, @"整体执行次数", @"overallRepeat", 0),
             (long)ACNum(raw, @"每轮间隔毫秒", @"roundIntervalMs", 500),
             (unsigned long)([raw[@"自动停止关键词"] isKindOfClass:[NSArray class]]
-                            ? [(NSArray *)raw[@"自动停止关键词"] count] : 0)];
+                            ? [(NSArray *)raw[@"自动停止关键词"] count] : 0),
+            isDef ? @"  【默认】" : @""];
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     }
     c.textLabel.textColor = SMText;
@@ -258,7 +262,20 @@
             } else [weak toast:@"读取失败"];
             [weak reload];
         }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"★ 设为随启动自动执行脚本" style:UIAlertActionStyleDefault
+    [ac addAction:[UIAlertAction actionWithTitle:@"⭐ 设为默认配置（并载入为当前配置）" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *a) {
+            c.defaultScriptName = name;
+            [c loadScriptIntoCurrent:name];
+            [weak toast:[NSString stringWithFormat:@"默认配置 → %@", name]];
+            [weak reload];
+        }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"○ 取消默认配置" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *a) {
+            if ([c.defaultScriptName isEqualToString:name]) c.defaultScriptName = @"";
+            [weak toast:@"已取消默认配置"];
+            [weak reload];
+        }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"🚀 设为随启动自动执行脚本" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *a) {
             c.autoStartScriptName = name;
             [weak toast:[NSString stringWithFormat:@"自启脚本已设为「%@」", name]];
@@ -272,6 +289,7 @@
                 if (!nn.length) return;
                 BOOL ok = [c renameScript:name to:nn];
                 if (ok && [c.autoStartScriptName isEqualToString:name]) c.autoStartScriptName = nn;
+                if (ok && [c.defaultScriptName isEqualToString:name]) c.defaultScriptName = nn;
                 [weak toast:ok ? @"已重命名" : @"重命名失败（名称可能已存在）"];
                 [weak reload];
             }];
@@ -289,6 +307,7 @@
         handler:^(UIAlertAction *a) {
             BOOL ok = [c deleteScript:name];
             if (ok && [c.autoStartScriptName isEqualToString:name]) c.autoStartScriptName = @"";
+            if (ok && [c.defaultScriptName isEqualToString:name]) c.defaultScriptName = @"";
             [weak toast:ok ? @"已删除" : @"删除失败"];
             [weak reload];
         }]];

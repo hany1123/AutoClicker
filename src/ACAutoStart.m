@@ -49,6 +49,9 @@ static NSString * const kACVolumeChangedNotification = @"AVSystemController_Syst
 #pragma mark - 入口
 
 - (void)begin {
+    // 多脚本场景：App 启动时把「默认配置」载入当前配置，自动执行/手动运行都用它
+    [[ACConfig shared] loadDefaultScriptIfNeeded];
+
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(appDidFinishLaunching:)
                name:UIApplicationDidFinishLaunchingNotification object:nil];

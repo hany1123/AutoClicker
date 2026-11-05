@@ -29,12 +29,16 @@
 @property (nonatomic, assign) BOOL   useOriginalEngine; // 默认NO=自带引擎；YES且原版已注入才走原版
 @property (nonatomic, copy)   NSString *autoStopKeywords;  // 逗号分隔；OCR 命中任一关键词即自动停止
 @property (nonatomic, assign) NSInteger autoStopCheckMs;   // 停止检测间隔（毫秒），默认 1200
+@property (nonatomic, copy)   NSString *defaultScriptName; // 默认配置脚本（空=不指定）
+@property (nonatomic, assign) BOOL   defaultOnLaunch;      // 启动时把默认脚本载入当前配置
 
 // 内置示范脚本（首次启动写入脚本目录，用户可自由改名/编辑）
 - (NSString *)builtinDemoScriptName;
 - (void)installBuiltinDemoScriptIfNeeded;
 - (NSArray<NSString *> *)stopKeywordArray;   // 逗号分隔字符串 → 关键词数组
 - (void)applyScriptMeta:(NSDictionary *)raw; // 加载脚本时应用整体次数/间隔/停止关键词
+- (BOOL)loadScriptIntoCurrent:(NSString *)name; // 把某个脚本加载成当前配置（动作+全部参数）
+- (void)loadDefaultScriptIfNeeded;            // 启动时载入默认配置
 
 // ---------- 原版设置项 ----------
 @property (nonatomic, assign) BOOL   antiCapture;

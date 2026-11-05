@@ -29,6 +29,9 @@ static char kACFieldKey;
     UIWindow    *_host;
     NSMutableArray<UITextField *> *_fields;
 }
+- (void)refreshContent;
+- (void)chooseScriptWithTitle:(NSString *)title current:(NSString *)current
+                    allowNone:(BOOL)allowNone completion:(void (^)(NSString *name))completion;
 @end
 
 @implementation ACSettingsPanel
@@ -204,6 +207,38 @@ static char kACFieldKey;
 
 #pragma mark - 内容
 
+// 选中脚本后重建面板，让按钮标题立刻显示新选择
+- (void)refreshContent {
+    for (UIView *v in [_scroll.subviews copy]) [v removeFromSuperview];
+    [_fields removeAllObjects];
+    _y = 8;
+    [self buildContent];
+    _scroll.contentSize = CGSizeMake(_scroll.frame.size.width, _y + 20);
+}
+
+// 多个脚本配置时用的下拉选择器（不用手打名字）
+- (void)chooseScriptWithTitle:(NSString *)title current:(NSString *)current
+                    allowNone:(BOOL)allowNone completion:(void (^)(NSString *name))completion {
+    ACConfig *c = [ACConfig shared];
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:title
+        message:[NSString stringWithFormat:@"共 %lu 个脚本，选择后自动应用",
+                 (unsigned long)[c scriptNames].count]
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    if (allowNone) {
+        [ac addAction:[UIAlertAction actionWithTitle:@"○ 不指定（用当前配置）" style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *a) { if (completion) completion(@""); }]];
+    }
+    for (NSString *n in [c scriptNames]) {
+        NSString *prefix = [n isEqualToString:current] ? @"✓ " : @"   ";
+        [ac addAction:[UIAlertAction actionWithTitle:[prefix stringByAppendingString:n]
+            style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { if (completion) completion(n); }]];
+    }
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    ac.popoverPresentationController.sourceView = _mask ?: _panel;
+    ac.popoverPresentationController.sourceRect = (_mask ?: _panel).bounds;
+    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+}
+
 - (void)buildContent {
     ACConfig *c = [ACConfig shared];
     __weak typeof(self) weak = self;
@@ -216,6 +251,18 @@ static char kACFieldKey;
        placeholder:@"3" key:@"delay"];
     [self inputRow:@"自动执行脚本名（空=当前配置）" value:c.autoStartScriptName
        placeholder:@"留空使用当前动作" key:@"script"];
+    [self buttonRow:[NSString stringWithFormat:@"🚀 选择自动执行脚本：%@",
+                     c.autoStartScriptName.length ? c.autoStartScriptName : @"不指定（用默认/当前配置）"]
+        action:^(UIView *v) {
+            [weak chooseScriptWithTitle:@"选择自动执行脚本" current:[ACConfig shared].autoStartScriptName
+                allowNone:YES completion:^(NSString *name) {
+                    [ACConfig shared].autoStartScriptName = name;
+                    [[ACFloatingPanel shared] flashToast:name.length
+                        ? [NSString stringWithFormat:@"自动执行脚本 → %@", name]
+                        : @"自动执行脚本 → 跟随默认/当前配置"];
+                    [weak refreshContent];
+                }];
+        }];
     [self inputRow:@"自动停止关键词（逗号分隔，空=关）" value:c.autoStopKeywords
        placeholder:@"提醒我每天来" key:@"stopKeywords"];
     [self inputRow:@"停止检测间隔（毫秒）"
@@ -268,6 +315,23 @@ static char kACFieldKey;
     [self buttonRow:[NSString stringWithFormat:@"动作列表：%lu 个（点此添加/编辑动作）",
                      (unsigned long)c.actions.count] action:^(UIView *v) {
         [[ACActionEditor shared] showInWindow:_host];
+    }];
+    [self buttonRow:[NSString stringWithFormat:@"⭐ 默认配置：%@",
+                     c.defaultScriptName.length ? c.defaultScriptName : @"未设置（点此选择）"]
+        action:^(UIView *v) {
+            [weak chooseScriptWithTitle:@"选择默认配置（多脚本时用它）" current:[ACConfig shared].defaultScriptName
+                allowNone:YES completion:^(NSString *name) {
+                    ACConfig *cfg = [ACConfig shared];
+                    cfg.defaultScriptName = name;
+                    if (name.length) [cfg loadScriptIntoCurrent:name];
+                    [[ACFloatingPanel shared] flashToast:name.length
+                        ? [NSString stringWithFormat:@"默认配置 → %@（已载入为当前配置）", name]
+                        : @"已取消默认配置"];
+                    [weak refreshContent];
+                }];
+        }];
+    [self switchRow:@"启动时自动载入默认配置" on:c.defaultOnLaunch changed:^(UIView *v) {
+        [ACConfig shared].defaultOnLaunch = [(UISwitch *)v isOn];
     }];
     [self buttonRow:@"📂 脚本管理（加载/另存/重命名/删除/导入导出）" action:^(UIView *v) {
         [[ACScriptManager shared] showInWindow:_host];
@@ -354,7 +418,7 @@ static char kACFieldKey;
     [self switchRow:@"触摸轨迹圆环" on:c.touchRing changed:^(UIView *v) { [ACConfig shared].touchRing = [(UISwitch *)v isOn]; }];
 
     [self section:@"⑥  说明"];
-    UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(12, _y, [self rowWidth], 205)];
+    UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(12, _y, [self rowWidth], 225)];
     note.numberOfLines = 0;
     note.font = [UIFont systemFontOfSize:11];
     note.textColor = ACPanelMuted;
@@ -362,6 +426,7 @@ static char kACFieldKey;
                  "动作列表可添加 9 种动作（点击/双击/长按/滑动/等待/识图/识色/识字/录制），\n"
                  "每个动作都能设执行次数与「每次动作等待」控制点击频率，并可屏幕选点。\n"
                  "脚本管理支持另存/加载/重命名/删除/复制 JSON/粘贴导入/设为自启脚本。\n"
+                 "多脚本时点「⭐ 默认配置」下拉选择，启动时会自动载入；脚本管理里也能直接「设为默认」。\n"
                  "识字支持 * 通配（如 解锁第*天，*=1~30），{1-30} 会展开成具体天数。\n"
                  "「自动停止关键词」命中屏幕文字后自动停（示范脚本用它停工）。\n\n"
                  "定时启动/停止直接填 HH:MM（如 08:30）。\n"
@@ -369,7 +434,7 @@ static char kACFieldKey;
                  "若仍出现触摸拦截：打开「无 UI 模式」并重启 App；\n"
                  "无 UI 时连按 3 次音量键可唤出设置面板。";
     [_scroll addSubview:note];
-    _y += 212;
+    _y += 232;
 }
 
 - (void)editActions {

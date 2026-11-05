@@ -97,6 +97,8 @@ static NSString * const kACScriptFolder      = @"连点器5.0配置/脚本";
     _autoStopKeywords         = [self stringFor:kACKeyAutoStopKeywords def:@"提醒我每天来"];
     _autoStopCheckMs          = [self intFor:kACKeyAutoStopCheckMs def:1200];
     if (_autoStopCheckMs < 300) _autoStopCheckMs = 300;
+    _defaultScriptName        = [self stringFor:kACKeyDefaultScript def:@""];
+    _defaultOnLaunch          = [self boolFor:kACKeyDefaultOnLaunch def:YES];
 
     [self restoreCurrentIfNeeded];
     [self installBuiltinDemoScriptIfNeeded];
@@ -130,6 +132,7 @@ AC_BOOL_PROP(_volumeKeyStop,              VolumeKeyStop,              kACKeyVolu
 AC_BOOL_PROP(_showTapMarker,              ShowTapMarker,              kACKeyShowTapMarker)
 AC_BOOL_PROP(_headlessMode,               HeadlessMode,               kACKeyHeadless)
 AC_BOOL_PROP(_useOriginalEngine,          UseOriginalEngine,          kACKeyUseOriginalEngine)
+AC_BOOL_PROP(_defaultOnLaunch,            DefaultOnLaunch,            kACKeyDefaultOnLaunch)
 AC_INT_PROP(_autoStopCheckMs,   AutoStopCheckMs,   kACKeyAutoStopCheckMs)
 AC_INT_PROP(_floatShape,    FloatShape,    kACKeyFloatShape)
 AC_INT_PROP(_overallRepeat, OverallRepeat, kACKeyOverallRepeat)
@@ -144,6 +147,7 @@ AC_STR_PROP(_touchText,             TouchText,             kACKeyTouchText)
 AC_STR_PROP(_autoStartScriptName,   AutoStartScriptName,   kACKeyAutoStartScript)
 AC_STR_PROP(_autoStartBundleFilter, AutoStartBundleFilter, kACKeyAutoStartBundle)
 AC_STR_PROP(_autoStopKeywords,      AutoStopKeywords,      kACKeyAutoStopKeywords)
+AC_STR_PROP(_defaultScriptName,     DefaultScriptName,     kACKeyDefaultScript)
 
 #pragma mark - 脚本文件管理
 
@@ -271,6 +275,26 @@ AC_STR_PROP(_autoStopKeywords,      AutoStopKeywords,      kACKeyAutoStopKeyword
         _autoStopKeywords = [(NSArray *)kw componentsJoinedByString:@","];
     } else if ([kw isKindOfClass:[NSString class]]) {
         _autoStopKeywords = kw;
+    }
+}
+
+// 把某个脚本加载成「当前配置」：动作列表 + 整体次数 + 每轮间隔 + 停止关键词
+- (BOOL)loadScriptIntoCurrent:(NSString *)name {
+    if (!name.length) return NO;
+    NSArray *list = [self loadScript:name error:nil];
+    NSDictionary *raw = [self loadScriptRaw:name error:nil] ?: @{};
+    if (!list.count) return NO;
+    _actions = [list mutableCopy];
+    [self applyScriptMeta:raw];
+    [self saveCurrentIfNeeded];
+    ACLog(@"已把脚本「%@」载入为当前配置（%lu 个动作）", name, (unsigned long)list.count);
+    return YES;
+}
+
+- (void)loadDefaultScriptIfNeeded {
+    if (!_defaultOnLaunch || !_defaultScriptName.length) return;
+    if (![self loadScriptIntoCurrent:_defaultScriptName]) {
+        ACLog(@"默认配置「%@」读取失败，保留当前配置", _defaultScriptName);
     }
 }
 

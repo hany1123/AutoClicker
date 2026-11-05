@@ -60,6 +60,8 @@ static NSString * const kACKeyUseOriginalEngine  = @"LBB5_使用原版引擎";  
 static NSString * const kACKeyAutoStopKeywords   = @"LBB5_自动停止关键词";      // 逗号分隔，OCR 命中即停止
 static NSString * const kACKeyAutoStopCheckMs    = @"LBB5_停止检测间隔毫秒";    // 每隔多久 OCR 检查一次
 static NSString * const kACKeyDemoInstalled      = @"LBB5_示范脚本已安装";      // 内置脚本只装一次
+static NSString * const kACKeyDefaultScript      = @"LBB5_默认配置脚本";        // 多个脚本时选一个作为默认
+static NSString * const kACKeyDefaultOnLaunch    = @"LBB5_启动载入默认配置";    // 每次 App 启动把默认脚本载入当前配置
 
 // ---------- 通知 ----------
 static NSString * const kACNotifyRunnerState     = @"LBB5_整体任务执行状态变更通知";
