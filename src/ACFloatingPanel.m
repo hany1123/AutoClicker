@@ -10,16 +10,21 @@
 #import "HIDTouch.h"
 #import "ACSettingsPanel.h"
 
-#pragma mark - 事件透传窗口（只让悬浮球/菜单自己接收触摸）
-
+#pragma mark - 事件透传窗口
+// 关键：只有触摸落在"可交互子视图"（悬浮球/菜单/弹窗容器）内时才让本窗口接收，
+// 其余区域 pointInside 返回 NO，事件自动落到下层目标 App 的窗口。
+// 不能用"hitTest 返回 nil"的方式实现穿透——rootViewController 的全屏视图会吞掉触摸。
 @interface ACPassthroughWindow : UIWindow
 @end
 @implementation ACPassthroughWindow
-- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIView *hit = [super hitTest:point withEvent:event];
-    return (hit == self) ? nil : hit;
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    for (UIView *sub in self.subviews) {
+        if (sub.hidden || sub.alpha < 0.01f || !sub.userInteractionEnabled) continue;
+        CGPoint p = [self convertPoint:point toView:sub];
+        if ([sub pointInside:p withEvent:event]) return YES;
+    }
+    return NO;
 }
-- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event { return YES; }
 @end
 
 @interface ACFloatingPanel () <UIGestureRecognizerDelegate> {
@@ -74,6 +79,8 @@
             }
         }
         self->_window.rootViewController = [[UIViewController alloc] init];
+        // rootVC 的 view 是全屏的，必须关掉交互，否则它会替悬浮球把触摸全吞掉
+        self->_window.rootViewController.view.userInteractionEnabled = NO;
         self->_window.rootViewController.view.backgroundColor = [UIColor clearColor];
 
         self->_trailLayer = [[UIView alloc] initWithFrame:bounds];
