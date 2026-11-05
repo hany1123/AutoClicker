@@ -15,7 +15,8 @@ TWEAK_NAME = LBB5AutoClicker
 LBB5AutoClicker_FILES = src/Tweak.xm $(wildcard src/*.m)
 
 LBB5AutoClicker_FRAMEWORKS = UIKit Foundation CoreGraphics QuartzCore AVFoundation Vision
-LBB5AutoClicker_CFLAGS = -fobjc-arc -std=gnu11 \
+# 注意：.xm 会被预处理成 Objective-C++(.mm) 编译，CFLAGS 不能加 -std=gnu11 这类纯 C 标准
+LBB5AutoClicker_CFLAGS = -fobjc-arc \
                          -Wno-deprecated-declarations -Wno-unused-variable \
                          -Wno-unused-function -Wno-unused-const-variable \
                          -Wno-arc-performSelector-leaks
