@@ -18,7 +18,7 @@ static UIView *g_shieldView = nil;
 #pragma mark - 辅助功能：防录屏 / 自动关闭弹窗
 
 static void ACUpdateCaptureShield(void) {
-    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ACUpdateCaptureShield); return; }
+    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ ACUpdateCaptureShield(); }); return; }
     UIWindow *w = nil;
     if ([[UIApplication sharedApplication] respondsToSelector:@selector(keyWindow)]) {
         w = [UIApplication sharedApplication].keyWindow;
@@ -42,7 +42,7 @@ static void ACUpdateCaptureShield(void) {
 
 static void ACCloseSystemPopup(void) {
     if (![ACConfig shared].autoClosePopup) return;
-    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ACCloseSystemPopup); return; }
+    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ ACCloseSystemPopup(); }); return; }
     UIWindow *w = nil;
     if ([[UIApplication sharedApplication] respondsToSelector:@selector(keyWindow)]) {
         w = [UIApplication sharedApplication].keyWindow;
