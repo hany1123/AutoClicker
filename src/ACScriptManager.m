@@ -1,0 +1,301 @@
+//
+//  ACScriptManager.m —— 脚本文件管理面板
+//  功能：脚本列表 / 加载为当前配置 / 另存当前 / 设为随启动脚本 / 重命名 /
+//        删除 / 复制 JSON / 从剪贴板粘贴导入 / 查看摘要
+//  与原版一样是 JSON 文件（Documents/连点器5.0配置/脚本/*.json），可互导。
+//
+#import "ACScriptManager.h"
+#import "ACConfig.h"
+#import "ACAction.h"
+#import "ACFloatingPanel.h"
+
+#define SMText  [UIColor colorWithWhite:0.15 alpha:1]
+#define SMMuted [UIColor colorWithWhite:0.45 alpha:1]
+
+@interface ACScriptManager () <UITableViewDataSource, UITableViewDelegate> {
+    UIWindow    *_host;
+    UIView      *_mask;
+    UIView      *_panel;
+    UITableView *_table;
+    UILabel     *_title;
+    NSArray<NSString *> *_names;
+}
+@end
+
+@implementation ACScriptManager
+
++ (instancetype)shared {
+    static ACScriptManager *s = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [[ACScriptManager alloc] init]; });
+    return s;
+}
+
+#pragma mark - 界面
+
+- (void)showInWindow:(UIWindow *)window {
+    _host = window;
+    CGRect b = [UIScreen mainScreen].bounds;
+    CGFloat w = MIN(b.size.width - 20, 430);
+    CGFloat h = MIN(b.size.height - 90, 700);
+
+    if (!_mask) {
+        _mask = [[UIView alloc] initWithFrame:b];
+        _mask.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.4];
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(close)];
+        [_mask addGestureRecognizer:tap];
+        [window addSubview:_mask];
+
+        _panel = [[UIView alloc] initWithFrame:CGRectMake((b.size.width - w)/2, (b.size.height - h)/2, w, h)];
+        _panel.backgroundColor = [UIColor colorWithWhite:0.97 alpha:1.0];
+        _panel.layer.cornerRadius = 16;
+        _panel.clipsToBounds = YES;
+        [_mask addSubview:_panel];
+
+        _title = [[UILabel alloc] initWithFrame:CGRectMake(14, 8, w - 110, 34)];
+        _title.font = [UIFont boldSystemFontOfSize:15];
+        _title.textColor = SMText;
+        [_panel addSubview:_title];
+
+        UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+        close.frame = CGRectMake(w - 66, 6, 54, 34);
+        [close setTitle:@"完成" forState:UIControlStateNormal];
+        [close setTitleColor:[UIColor colorWithRed:0.10 green:0.35 blue:0.75 alpha:1] forState:UIControlStateNormal];
+        [close addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+        [_panel addSubview:close];
+
+        // 顶部工具栏：另存 / 导入 / 复制当前
+        NSArray *titles = @[@"＋ 另存当前", @"📋 粘贴导入", @"📤 复制当前"];
+        CGFloat bw = (w - 32) / 3;
+        for (NSInteger i = 0; i < 3; i++) {
+            UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+            btn.frame = CGRectMake(12 + i * (bw + 4), 46, bw, 34);
+            [btn setTitle:titles[i] forState:UIControlStateNormal];
+            btn.titleLabel.font = [UIFont systemFontOfSize:12];
+            [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+            btn.backgroundColor = [UIColor colorWithRed:0.10 green:0.42 blue:0.85 alpha:1];
+            btn.layer.cornerRadius = 8;
+            btn.tag = 300 + i;
+            [btn addTarget:self action:@selector(toolbar:) forControlEvents:UIControlEventTouchUpInside];
+            [_panel addSubview:btn];
+        }
+
+        _table = [[UITableView alloc] initWithFrame:CGRectMake(0, 88, w, h - 88 - 8)
+                                              style:UITableViewStylePlain];
+        _table.dataSource = self;
+        _table.delegate = self;
+        _table.backgroundColor = [UIColor whiteColor];
+        _table.layer.cornerRadius = 10;
+        [_panel addSubview:_table];
+    }
+    [self reload];
+}
+
+- (void)reload {
+    _names = [[ACConfig shared] scriptNames];
+    NSString *autoName = [ACConfig shared].autoStartScriptName;
+    _title.text = [NSString stringWithFormat:@"脚本管理（%lu 个）%@",
+                   (unsigned long)_names.count,
+                   autoName.length ? [NSString stringWithFormat:@" · 自启:%@", autoName] : @""];
+    [_table reloadData];
+}
+
+- (void)close {
+    [_mask removeFromSuperview];
+    _mask = nil;
+    // 若窗口里还有别的面板（例如从设置页打开，设置面板还在后面），就不能隐藏窗口
+    BOOL otherPanels = NO;
+    for (UIView *v in _host.subviews) {
+        if (!v.hidden && v.userInteractionEnabled) { otherPanels = YES; break; }
+    }
+    if (!otherPanels) [[ACFloatingPanel shared] hideEditingWindow];
+}
+
+#pragma mark - 表格
+
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
+    return MAX(1, (NSInteger)_names.count);   // 空列表显示引导行
+}
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    static NSString *idt = @"ACSMCell";
+    UITableViewCell *c = [tv dequeueReusableCellWithIdentifier:idt];
+    if (!c) c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:idt];
+    if (_names.count == 0) {
+        c.textLabel.text = @"（还没有脚本）";
+        c.detailTextLabel.text = @"点右上角「＋ 另存当前」把当前动作列表存成脚本";
+        c.accessoryType = UITableViewCellAccessoryNone;
+    } else {
+        NSString *name = _names[ip.row];
+        NSDictionary *raw = [[ACConfig shared] loadScriptRaw:name error:nil] ?: @{};
+        NSArray *acts = ACArr(raw, @"动作列表", @"actions");
+        BOOL isAuto = [name isEqualToString:[ACConfig shared].autoStartScriptName];
+        c.textLabel.text = [NSString stringWithFormat:@"%@ %@", isAuto ? @"★" : @"📄", name];
+        c.detailTextLabel.text = [NSString stringWithFormat:@"%lu 个动作 · 整体 %ld 次 · 每轮 %ldms · 停止词 %lu 个",
+            (unsigned long)acts.count,
+            (long)ACNum(raw, @"整体执行次数", @"overallRepeat", 0),
+            (long)ACNum(raw, @"每轮间隔毫秒", @"roundIntervalMs", 500),
+            (unsigned long)([raw[@"自动停止关键词"] isKindOfClass:[NSArray class]]
+                            ? [(NSArray *)raw[@"自动停止关键词"] count] : 0)];
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    }
+    c.textLabel.textColor = SMText;
+    c.textLabel.font = [UIFont systemFontOfSize:14];
+    c.detailTextLabel.textColor = SMMuted;
+    c.detailTextLabel.font = [UIFont systemFontOfSize:11];
+    c.backgroundColor = [UIColor whiteColor];
+    return c;
+}
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    if (_names.count == 0) { [self saveCurrent]; return; }
+    [self actionsForScript:_names[ip.row] cell:[tv cellForRowAtIndexPath:ip]];
+}
+
+#pragma mark - 输入弹窗
+
+- (UIAlertController *)inputAlert:(NSString *)title message:(NSString *)msg
+                             text:(NSString *)text placeholder:(NSString *)ph
+                          okTitle:(NSString *)ok
+                          onOK:(void (^)(NSString *v))onOK {
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:title
+        message:msg preferredStyle:UIAlertControllerStyleAlert];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.text = text ?: @"";
+        tf.placeholder = ph;
+        tf.textColor = [UIColor colorWithWhite:0.13 alpha:1];
+        tf.backgroundColor = [UIColor whiteColor];
+    }];
+    [ac addAction:[UIAlertAction actionWithTitle:ok style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *a) { if (onOK) onOK(ac.textFields.firstObject.text ?: @""); }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+    return ac;
+}
+
+- (void)toast:(NSString *)s { [[ACFloatingPanel shared] flashToast:s]; }
+
+#pragma mark - 工具栏
+
+- (void)toolbar:(UIButton *)b {
+    if (b.tag == 300) [self saveCurrent];
+    else if (b.tag == 301) [self importFromPasteboard];
+    else [self copyCurrentJSON];
+}
+
+- (void)saveCurrent {
+    __weak typeof(self) weak = self;
+    [self inputAlert:@"另存当前配置为脚本" message:@"保存动作列表 + 整体次数 + 每轮间隔"
+                text:@"" placeholder:@"脚本名称，例如：每日签到"
+             okTitle:@"💾 保存" onOK:^(NSString *v) {
+        NSString *name = [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        if (!name.length) return;
+        NSError *err = nil;
+        BOOL ok = [[ACConfig shared] saveScript:name actions:[ACConfig shared].actions error:&err];
+        [weak toast:ok ? [NSString stringWithFormat:@"已保存脚本「%@」", name] : err.localizedDescription];
+        [weak reload];
+    }];
+}
+
+- (void)copyCurrentJSON {
+    ACConfig *c = [ACConfig shared];
+    NSDictionary *root = @{@"格式版本": @(3), @"名称": @"当前配置",
+                           @"整体执行次数": @(c.overallRepeat),
+                           @"每轮间隔毫秒": @(c.roundIntervalMs),
+                           @"自动停止关键词": [c stopKeywordArray],
+                           @"停止检测间隔毫秒": @(c.autoStopCheckMs),
+                           @"动作列表": [ACAction dictionariesFromActions:c.actions]};
+    NSData *d = [NSJSONSerialization dataWithJSONObject:root options:NSJSONWritingPrettyPrinted error:nil];
+    [UIPasteboard generalPasteboard].string = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @"";
+    [self toast:@"当前配置 JSON 已复制到剪贴板"];
+}
+
+- (void)importFromPasteboard {
+    __weak typeof(self) weak = self;
+    NSString *pasted = [UIPasteboard generalPasteboard].string;
+    [self inputAlert:@"从剪贴板导入脚本" message:@"把脚本 JSON 复制后粘贴到下面，保存为新脚本"
+                text:pasted.length > 2000 ? @"" : (pasted ?: @"")
+         placeholder:@"粘贴完整 JSON" okTitle:@"📥 导入并命名" onOK:^(NSString *v) {
+        NSString *json = [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (json.length < 10) json = [UIPasteboard generalPasteboard].string ?: @"";
+        NSData *d = [json dataUsingEncoding:NSUTF8StringEncoding];
+        NSDictionary *root = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+        if (![root isKindOfClass:[NSDictionary class]]) { [weak toast:@"JSON 格式不对，导入失败"]; return; }
+        NSArray *acts = [ACAction actionsFromArray:ACArr(root, @"动作列表", @"actions")];
+        if (!acts.count) { [weak toast:@"脚本里没有动作"]; return; }
+        NSString *name = [@"导入_" stringByAppendingString:
+            [NSDateFormatter localizedStringFromDate:[NSDate date]
+                                           dateStyle:NSDateFormatterShortStyle
+                                           timeStyle:NSDateFormatterShortStyle]];
+        name = [name stringByReplacingOccurrencesOfString:@"/" withString:@"-"];
+        name = [name stringByReplacingOccurrencesOfString:@":" withString:@"-"];
+        NSMutableDictionary *m = [root mutableCopy];
+        m[@"名称"] = name;
+        NSError *err = nil;
+        BOOL ok = [[ACConfig shared] saveScriptRaw:m name:name error:&err];
+        [weak toast:ok ? [NSString stringWithFormat:@"已导入 %lu 个动作（%@）", (unsigned long)acts.count, name]
+                        : (err.localizedDescription ?: @"导入失败")];
+        [weak reload];
+    }];
+}
+
+#pragma mark - 单脚本操作
+
+- (void)actionsForScript:(NSString *)name cell:(UITableViewCell *)cell {
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:name
+        message:@"选择要执行的操作" preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weak = self;
+    ACConfig *c = [ACConfig shared];
+
+    [ac addAction:[UIAlertAction actionWithTitle:@"▶ 加载为当前配置" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *a) {
+            NSArray *list = [c loadScript:name error:nil];
+            NSDictionary *raw = [c loadScriptRaw:name error:nil] ?: @{};
+            if (list) {
+                c.actions = [list mutableCopy];
+                [c applyScriptMeta:raw];       // 整体次数/每轮间隔/自动停止关键词随脚本生效
+                [c saveCurrentIfNeeded];
+                [weak toast:[NSString stringWithFormat:@"已加载「%@」%lu 个动作", name, (unsigned long)list.count]];
+            } else [weak toast:@"读取失败"];
+            [weak reload];
+        }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"★ 设为随启动自动执行脚本" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *a) {
+            c.autoStartScriptName = name;
+            [weak toast:[NSString stringWithFormat:@"自启脚本已设为「%@」", name]];
+            [weak reload];
+        }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"✎ 重命名" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *a) {
+            [weak inputAlert:@"重命名脚本" message:name text:name placeholder:@"新名称"
+                  okTitle:@"💾 保存" onOK:^(NSString *v) {
+                NSString *nn = [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                if (!nn.length) return;
+                BOOL ok = [c renameScript:name to:nn];
+                if (ok && [c.autoStartScriptName isEqualToString:name]) c.autoStartScriptName = nn;
+                [weak toast:ok ? @"已重命名" : @"重命名失败（名称可能已存在）"];
+                [weak reload];
+            }];
+        }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"📤 复制该脚本 JSON" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *a) {
+            NSDictionary *raw = [c loadScriptRaw:name error:nil];
+            NSData *d = [NSJSONSerialization dataWithJSONObject:raw ?: @{}
+                             options:NSJSONWritingPrettyPrinted error:nil];
+            [UIPasteboard generalPasteboard].string =
+                [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @"";
+            [weak toast:@"脚本 JSON 已复制"];
+        }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"🗑 删除脚本" style:UIAlertActionStyleDestructive
+        handler:^(UIAlertAction *a) {
+            BOOL ok = [c deleteScript:name];
+            if (ok && [c.autoStartScriptName isEqualToString:name]) c.autoStartScriptName = @"";
+            [weak toast:ok ? @"已删除" : @"删除失败"];
+            [weak reload];
+        }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    ac.popoverPresentationController.sourceView = cell ?: _panel;
+    ac.popoverPresentationController.sourceRect = cell ? cell.bounds : _panel.bounds;
+    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+}
+
+@end

@@ -26,6 +26,15 @@
 @property (nonatomic, assign) NSInteger injectChannel;  // 0=UITouch 1=全局派发 2=HID入队(推荐)
 @property (nonatomic, assign) NSInteger roundIntervalMs; // 每轮动作之间的间隔（毫秒）
 @property (nonatomic, assign) BOOL   headlessMode;   // 无UI模式：不创建悬浮窗口，触摸100%归宿主/原版
+@property (nonatomic, assign) BOOL   useOriginalEngine; // 默认NO=自带引擎；YES且原版已注入才走原版
+@property (nonatomic, copy)   NSString *autoStopKeywords;  // 逗号分隔；OCR 命中任一关键词即自动停止
+@property (nonatomic, assign) NSInteger autoStopCheckMs;   // 停止检测间隔（毫秒），默认 1200
+
+// 内置示范脚本（首次启动写入脚本目录，用户可自由改名/编辑）
+- (NSString *)builtinDemoScriptName;
+- (void)installBuiltinDemoScriptIfNeeded;
+- (NSArray<NSString *> *)stopKeywordArray;   // 逗号分隔字符串 → 关键词数组
+- (void)applyScriptMeta:(NSDictionary *)raw; // 加载脚本时应用整体次数/间隔/停止关键词
 
 // ---------- 原版设置项 ----------
 @property (nonatomic, assign) BOOL   antiCapture;
@@ -57,6 +66,7 @@
 - (NSString *)scriptsDirectory;
 - (NSArray<NSString *> *)scriptNames;
 - (BOOL)saveScript:(NSString *)name actions:(NSArray<ACAction *> *)actions error:(NSError **)error;
+- (BOOL)saveScriptRaw:(NSDictionary *)root name:(NSString *)name error:(NSError **)error; // 导入/另存完整 JSON
 - (NSArray<ACAction *> *)loadScript:(NSString *)name error:(NSError **)error;
 - (NSDictionary *)loadScriptRaw:(NSString *)name error:(NSError **)error;
 - (BOOL)deleteScript:(NSString *)name;

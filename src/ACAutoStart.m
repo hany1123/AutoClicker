@@ -9,6 +9,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <unistd.h>
 #import <stdlib.h>
+#import <math.h>
 
 static NSString * const kACVolumeChangedNotification = @"AVSystemController_SystemVolumeDidChangeNotification";
 
@@ -74,14 +75,20 @@ static NSString * const kACVolumeChangedNotification = @"AVSystemController_Syst
                                                  selector:@selector(checkTimedSchedule) userInfo:nil repeats:YES];
     [self checkTimedSchedule];
 
-    // 音量键急停：KVO 兜底（部分系统只发通知，不发 KVO）
+    // 音量键急停：激活音频会话 + KVO outputVolume（比私有通知可靠得多）
     AVAudioSession *session = [AVAudioSession sharedInstance];
+    [session setCategory:AVAudioSessionCategoryAmbient error:nil];
+    [session setActive:YES error:nil];
     _lastVolume = session.outputVolume;
-    ACLog(@"AutoStart 已就绪：%@=%@ 延迟=%.1fs 脚本=%@",
+    [session addObserver:self forKeyPath:@"outputVolume"
+                 options:(NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld)
+                 context:NULL];
+    ACLog(@"AutoStart 已就绪：%@=%@ 延迟=%.1fs 脚本=%@ 音量KVO=%@",
           kACKeyAutoStartEnabled,
           [ACConfig shared].autoStartEnabled ? @"开" : @"关",
           [ACConfig shared].autoStartDelay,
-          [ACConfig shared].autoStartScriptName.length ? [ACConfig shared].autoStartScriptName : @"当前配置");
+          [ACConfig shared].autoStartScriptName.length ? [ACConfig shared].autoStartScriptName : @"当前配置",
+          @([ACConfig shared].volumeKeyStop));
 }
 
 - (void)refreshConfig {
@@ -113,11 +120,27 @@ static NSString * const kACVolumeChangedNotification = @"AVSystemController_Syst
     }
 }
 
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object
+                        change:(NSDictionary *)change context:(void *)context {
+    if (![keyPath isEqualToString:@"outputVolume"]) return;
+    CGFloat v = [AVAudioSession sharedInstance].outputVolume;
+    if (fabs((double)(v - _lastVolume)) < 0.0001) return;   // 同一个通知去重
+    _lastVolume = v;
+    [self volumeStopNow];
+}
+
 - (void)volumeChanged:(NSNotification *)n {
+    [self volumeStopNow];
+}
+
+// 所有音量键触发路径统一走这里：无条件全局急停
+- (void)volumeStopNow {
     if (![ACConfig shared].volumeKeyStop) return;
-    ACLog(@"检测到音量键，急停");
+    if (![ACTaskRunner shared].running && self.phase != ACAutoStartPhaseCountdown &&
+        self.phase != ACAutoStartPhaseWaitingUI) return;
+    ACLog(@"检测到音量键，全局急停");
+    [ACTaskRunner emergencyStop];
     [self cancelPending];
-    [[ACTaskRunner shared] stop];
     [[NSNotificationCenter defaultCenter] postNotificationName:kACNotifyAutoStartState
         object:@(ACAutoStartPhaseCancelled) userInfo:@{@"text": @"音量键已急停"}];
 }
@@ -204,6 +227,7 @@ static NSString * const kACVolumeChangedNotification = @"AVSystemController_Syst
             NSDictionary *raw = [c loadScriptRaw:c.autoStartScriptName error:&err];
             actions = [ACAction actionsFromArray:ACArr(raw ?: @{}, @"动作列表", @"actions")];
             if (repeat < 0) repeat = (NSInteger)ACNum(raw ?: @{}, @"整体执行次数", @"overallRepeat", c.overallRepeat);
+            [c applyScriptMeta:raw ?: @{}];   // 自动停止关键词等参数随自启脚本生效
             if (!actions.count) {
                 [self setPhase:ACAutoStartPhaseFailed
                           text:[NSString stringWithFormat:@"脚本「%@」读取失败或为空", c.autoStartScriptName]];
@@ -215,8 +239,11 @@ static NSString * const kACVolumeChangedNotification = @"AVSystemController_Syst
         }
         NSArray *valid = [actions filteredArrayUsingPredicate:
             [NSPredicate predicateWithBlock:^BOOL(ACAction *a, NSDictionary *b) { return [a isValid]; }]];
-        // 原版增强模式：本插件动作列表可以为空（= 自动重跑原版面板里配置的动作）
-        BOOL bridgeMode = [ACOriginalBridge originalAvailable] && [ACOriginalBridge hasCapturedExecutor];
+        // 原版引擎为可选模式：只有显式开关打开且已捕获原版执行器时，
+        // 本插件动作列表才允许为空（= 自动重跑原版面板里配置的动作）
+        BOOL bridgeMode = [ACConfig shared].useOriginalEngine
+                       && [ACOriginalBridge originalAvailable]
+                       && [ACOriginalBridge hasCapturedExecutor];
         if (!valid.count && !bridgeMode) {
             [self setPhase:ACAutoStartPhaseFailed text:@"动作列表为空或坐标未设置，未自动执行"];
             return;

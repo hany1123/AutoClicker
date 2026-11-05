@@ -17,6 +17,9 @@
 - (void)toggleWithActions:(NSArray<ACAction *> *)actions overallRepeat:(NSInteger)repeat;
 - (void)startWithActions:(NSArray<ACAction *> *)actions overallRepeat:(NSInteger)repeat;
 - (void)stop;
+// 全局强制急停：任何入口（音量键/三连击/悬浮球/通知）都调它，
+// 无条件置停止标志 + 释放所有按下中的手指 + 复位状态，避免"停不下来"
++ (void)emergencyStop;
 - (void)previewAction:(ACAction *)action completion:(void (^)(void))completion; // 单步预览
 
 @end

@@ -10,6 +10,7 @@
 #import "HIDTouch.h"
 #import "ACSettingsPanel.h"
 #import "ACActionEditor.h"
+#import "ACScriptManager.h"
 
 #pragma mark - 事件透传窗口（v3：直接覆写 hitTest）
 // 【为什么重写】只覆写 pointInside 在真机上无效：UIWindow 自身重写过 hitTest，
@@ -115,11 +116,9 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
     }
     if (![ACConfig shared].volumeKeyStop) return;
     if (![ACTaskRunner shared].running) return;   // 没在执行就不打扰
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [[ACTaskRunner shared] stop];
-        [[ACAutoStart shared] cancelPending];
-        [self flashToast:@"音量键急停 ✓"];
-    });
+    // 双保险：ACAutoStart 里也注册了一份音量监听，这里再全局急停一次（幂等）
+    [ACTaskRunner emergencyStop];
+    [[ACAutoStart shared] cancelPending];
 }
 
 - (void)show {
@@ -171,6 +170,11 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         [self->_ball addTarget:self action:@selector(ballTapped:) forControlEvents:UIControlEventTouchUpInside];
         UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(ballPanned:)];
         [self->_ball addGestureRecognizer:pan];
+        // 长按悬浮球 = 强制急停（点按失效时的备用通道）
+        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc]
+            initWithTarget:self action:@selector(ballLongPressed:)];
+        lp.minimumPressDuration = 0.6;
+        [self->_ball addGestureRecognizer:lp];
         [self->_window addSubview:self->_ball];
 
         self->_status = [[UILabel alloc] initWithFrame:CGRectMake(0, 90, bounds.size.width, 30)];
@@ -294,12 +298,17 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
     }
     // 执行中：点悬浮球 = 立即急停（不再弹菜单，最可靠的一键停止方式）
     if ([ACTaskRunner shared].running) {
-        [[ACTaskRunner shared] stop];
+        [ACTaskRunner emergencyStop];
         [[ACAutoStart shared] cancelPending];
-        [self flashToast:@"已急停 ✓"];
         return;
     }
     [self toggleMenu];
+}
+
+- (void)ballLongPressed:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    [ACTaskRunner emergencyStop];
+    [[ACAutoStart shared] cancelPending];
 }
 
 - (void)flashToast:(NSString *)text {
@@ -399,47 +408,8 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
 }
 
 - (void)openScriptManager {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"脚本管理"
-        message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    ACConfig *c = [ACConfig shared];
-    for (NSString *name in [c scriptNames]) {
-        [ac addAction:[UIAlertAction actionWithTitle:[@"加载  " stringByAppendingString:name]
-            style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-                NSArray *list = [c loadScript:name error:nil];
-                if (list) {
-                    c.actions = [list mutableCopy];
-                    [c saveCurrentIfNeeded];
-                    ACLog(@"已加载脚本 %@（%lu 个动作）", name, (unsigned long)list.count);
-                }
-                [self updateState];
-            }]];
-    }
-    [ac addAction:[UIAlertAction actionWithTitle:@"保存当前配置为脚本" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *a) { [self askScriptName]; }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    // 用宿主 App 的窗口呈现，不碰我们自己的窗口（无UI模式下也能用）
-    UIViewController *vc = [UIApplication sharedApplication].keyWindow.rootViewController;
-    if (!vc) vc = [self editingWindow].rootViewController;
-    ac.popoverPresentationController.sourceView = _ball;
-    [vc presentViewController:ac animated:YES completion:nil];
-}
-
-- (void)askScriptName {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"保存配置"
-        message:@"输入脚本名称" preferredStyle:UIAlertControllerStyleAlert];
-    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = @"例如：每日签到"; }];
-    [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        NSString *name = ac.textFields.firstObject.text;
-        NSError *err = nil;
-        BOOL ok = [[ACConfig shared] saveScript:name actions:[ACConfig shared].actions error:&err];
-        if (ok) ACLog(@"配置保存成功：%@", name);
-        else ACLog(@"保存失败：%@", err.localizedDescription);
-    }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    UIViewController *vc = [UIApplication sharedApplication].keyWindow.rootViewController;
-    if (!vc) vc = [self editingWindow].rootViewController;
-    [vc presentViewController:ac animated:YES completion:nil];
+    // 完整脚本管理面板：列表 / 加载 / 另存 / 重命名 / 删除 / 复制 / 粘贴导入 / 设为自启脚本
+    [[ACScriptManager shared] showInWindow:[self editingWindow]];
 }
 
 #pragma mark - 拖动 / 边缘吸附

@@ -7,6 +7,9 @@
 #import <mach/mach_time.h>
 #import <unistd.h>
 
+// 原子计数：正在飞行的"注入"触摸（Began +1 / Ended -1），用于区分真实用户触摸
+static volatile int32_t gACSyntheticPending = 0;
+
 #pragma mark - 私有声明
 
 // —— 进程内 UITouch 伪造（PTFakeTouch 风格）——
@@ -107,6 +110,8 @@ static const uint64_t kACSenderID = 0xdefacedbeeffece5ULL;
     ACBKSDigitizerInfoFn _bksInfo;
     ACHIDClientRef      _client;
     BOOL                _resolved;
+    NSUInteger          _lastSlot;      // 最近按下但未抬起的手指 slot（急停补发 up 用）
+    CGPoint             _lastPoint;
 }
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, UITouch *> *activeTouches;
 @end
@@ -385,7 +390,20 @@ static ACHIDEventRef sACParentEvent = NULL;
 
 #pragma mark - 统一入口
 
+// 原子计数：正在飞行的"注入"触摸（Began +1 / Ended -1）
++ (BOOL)syntheticTouchInFlight { return gACSyntheticPending > 0; }
+
 - (void)sendPhase:(ACTouchPhase)phase point:(CGPoint)point touchID:(NSUInteger)touchID {
+    // 记录"按下未抬起"的手指，急停时补发 up（单独 up 不会产生点击）
+    if (phase == ACTouchPhaseBegan) {
+        _lastSlot = touchID; _lastPoint = point;
+        gACSleepCancelled = 0;   // 新一轮动作开始，恢复延时
+        __sync_fetch_and_add(&gACSyntheticPending, 1);
+    }
+    if (phase == ACTouchPhaseEnded) {
+        if (touchID == _lastSlot) _lastSlot = 0;
+        if (gACSyntheticPending > 0) __sync_fetch_and_sub(&gACSyntheticPending, 1);
+    }
     if (self.onTouch) self.onTouch(phase, point, touchID);
     switch ([self effectiveChannel]) {
         case ACInjectChannelGlobalHID:  [self sendGlobalPhase:phase point:point touchID:touchID]; break;
@@ -394,9 +412,34 @@ static ACHIDEventRef sACParentEvent = NULL;
     }
 }
 
+- (void)cancelAllTouches {
+    gACSleepCancelled = 1;   // 立刻打断长按/滑动中的 usleep
+    // 进程内通道：所有活跃 UITouch 补发 ended
+    NSArray *keys = [_activeTouches allKeys];
+    for (NSNumber *k in keys) {
+        UITouch *t = _activeTouches[k];
+        CGPoint p = t ? [t locationInView:nil] : CGPointZero;
+        [self sendPhase:ACTouchPhaseEnded point:p touchID:k.unsignedIntegerValue];
+    }
+    [_activeTouches removeAllObjects];
+    // HID 两条通道：给最近按下的 slot 补一个 up，避免手指"卡在按下状态"
+    if (_lastSlot > 0) {
+        [self sendPhase:ACTouchPhaseEnded point:_lastPoint touchID:_lastSlot];
+        _lastSlot = 0;
+    }
+    ACLog(@"急停：已抬起所有按下中的手指");
+}
+
+static volatile int32_t gACSleepCancelled = 0;   // 急停时置 1，让长按/滑动的 sleep 立刻返回
+
 static void ACSleepMs(NSInteger ms) {
     if (ms <= 0) return;
-    usleep((useconds_t)(ms * 1000));
+    NSInteger left = ms;
+    while (left > 0 && !gACSleepCancelled) {
+        NSInteger step = MIN(20, left);
+        usleep((useconds_t)(step * 1000));
+        left -= step;
+    }
 }
 
 // UITouch 通道是异步派发，began/ended 之间用 dispatch_after 排队保证真实间隔；

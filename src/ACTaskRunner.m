@@ -7,6 +7,7 @@
 #import "ACRecorder.h"
 #import "ACConfig.h"
 #import "ACFloatingPanel.h"
+#import "ACAutoStart.h"
 #import "ACOriginalBridge.h"
 #import <unistd.h>
 
@@ -14,6 +15,8 @@
     dispatch_queue_t _queue;
     BOOL _stopRequested;
     NSInteger _round;
+    BOOL _monitorActive;      // 自动停止监视器是否在运行
+    NSInteger _monitorGen;    // 停止时 +1，让旧监视循环立即退出
 }
 @property (nonatomic, assign, readwrite) BOOL running;
 @property (nonatomic, assign, readwrite) NSInteger currentRound;
@@ -46,9 +49,12 @@
 - (void)startWithActions:(NSArray<ACAction *> *)actions overallRepeat:(NSInteger)repeat {
     if (self.running) { ACLog(@"已有任务在执行，忽略重复启动"); return; }
 
-    // ---------- 原版增强模式：已捕获原版执行器实例时，点击全走原版 ----------
-    // actions 为空 = 直接重跑原版面板里配置的动作（自动启动的标准用法）
-    BOOL bridgeMode = [ACOriginalBridge originalAvailable] && [ACOriginalBridge hasCapturedExecutor];
+    // ---------- 原版引擎（可选）----------
+    // 默认使用自带引擎，完全不依赖原版；只有用户显式打开「使用原版引擎」
+    // 且已捕获原版执行器实例时才转发。actions 为空 = 重跑原版面板里配置的动作。
+    BOOL bridgeMode = [ACConfig shared].useOriginalEngine
+                   && [ACOriginalBridge originalAvailable]
+                   && [ACOriginalBridge hasCapturedExecutor];
     NSArray *executable = [actions filteredArrayUsingPredicate:
         [NSPredicate predicateWithBlock:^BOOL(ACAction *a, NSDictionary *b) { return [a isValid]; }]];
     if (!executable.count && !bridgeMode) {
@@ -96,12 +102,32 @@
 }
 
 - (void)stop {
-    if (!self.running) return;
+    // 不再早退：即使 running 状态机不同步，也要把停止标志置上并释放手指
     _stopRequested = YES;
+    _monitorGen++;               // 让自动停止监视循环退出
     [ACOriginalBridge stopExecution];      // 桥接模式下停掉原版执行器
     [[ACRecorder shared] stopPlayback];
-    self.hintText = @"请求停止…";
+    [[HIDTouch shared] cancelAllTouches];  // 抬起所有按下中的手指，避免"按住不放"
+    if (self.running) self.hintText = @"请求停止…";
     ACLog(@"请求停止执行");
+}
+
+// 全局强制急停：绕过一切前置判断，保证任何入口都能立刻停
++ (void)emergencyStop {
+    ACTaskRunner *r = [ACTaskRunner shared];
+    r->_stopRequested = YES;
+    r->_monitorGen++;
+    [ACOriginalBridge stopExecution];
+    [[ACRecorder shared] stopPlayback];
+    [[HIDTouch shared] cancelAllTouches];
+    [[ACAutoStart shared] cancelPending];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        r.running = NO;
+        r.currentRound = 0;
+        [r postState];
+        [[ACFloatingPanel shared] flashToast:@"⏹ 已急停（点击全部停止）"];
+    });
+    ACLog(@"⏹ 全局急停已触发");
 }
 
 // 桥接模式监视：轮询原版执行器的「正在执行」状态，直到它跑完或被我们叫停
@@ -120,11 +146,64 @@
 }
 
 - (void)postState {
+    if (self.running) [self startAutoStopMonitorIfNeeded];
+    else _monitorGen++;
     self.hintText = self.running ? @"正在执行  按音量键停止" : @"";
     [[NSNotificationCenter defaultCenter] postNotificationName:kACNotifyRunnerState
                                                         object:@(self.running)];
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self.onStateChanged) self.onStateChanged(self.running);
+    });
+}
+
+#pragma mark - 自动停止（OCR 检测关键词）
+
+// 任务运行中每隔 autoStopCheckMs 做一次屏幕识字，命中任一「自动停止关键词」即全局急停。
+// 关键词、检测间隔、动作文字全部来自配置/脚本，不写死。
+- (void)startAutoStopMonitorIfNeeded {
+    if (_monitorActive) return;
+    ACConfig *cfg = [ACConfig shared];
+    NSArray<NSString *> *keywords = [cfg stopKeywordArray];
+    if (!keywords.count) return;
+    NSInteger intervalMs = MAX(300, cfg.autoStopCheckMs);
+    NSInteger gen = ++_monitorGen;
+    _monitorActive = YES;
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        while (self.running && !self->_stopRequested &&
+               self->_monitorGen == gen) {
+            // 可中断的等待，停止时不用等满一个间隔
+            NSInteger left = intervalMs;
+            while (left > 0 && self.running && !self->_stopRequested && self->_monitorGen == gen) {
+                NSInteger step = MIN(100, left);
+                usleep((useconds_t)step * 1000);
+                left -= step;
+            }
+            if (!self.running || self->_stopRequested || self->_monitorGen != gen) break;
+
+            dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+            __block BOOL found = NO;
+            __block NSString *hitText = nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [[ACRecognition shared] recognizeTexts:keywords precise:NO regions:nil
+                    completion:^(NSArray<ACHit *> *hits) {
+                        if (hits.count) { found = YES; hitText = hits.firstObject.text; }
+                        dispatch_semaphore_signal(sem);
+                    }];
+            });
+            dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+            if (!self.running || self->_stopRequested || self->_monitorGen != gen) break;
+            if (found) {
+                ACLog(@"自动停止：屏幕出现「%@」，停止全部点击", hitText ?: @"停止关键词");
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [ACTaskRunner emergencyStop];
+                    [[ACFloatingPanel shared] flashToast:
+                        [NSString stringWithFormat:@"⏹ 检测到「%@」自动停止", hitText ?: @"关键词"]];
+                });
+                break;
+            }
+        }
+        self->_monitorActive = NO;
     });
 }
 
@@ -287,13 +366,15 @@
 - (NSArray<ACHit *> *)recognizeForAction:(ACAction *)a {
     __block NSArray<ACHit *> *result = @[];
     ACRecognition *r = [ACRecognition shared];
+    // 切主线程截图（UIKit 截图要求主线程），识别本身在后台
+    __block UIImage *shot = nil;
+    if ([NSThread isMainThread]) shot = [r screenshot];
+    else dispatch_sync(dispatch_get_main_queue(), ^{ shot = [r screenshot]; });
     if (a.type == ACActionTypeFindColor) {
-        UIImage *shot = [r screenshot];
         return [r matchColors:a.colorPoints values:a.colorValues tolerance:(NSInteger)((1.0 - a.similarity) * 180)
                         image:shot];
     }
     if (a.type == ACActionTypeFindImage) {
-        UIImage *shot = [r screenshot];
         return [r matchImages:a.imageBase64 regions:a.regions similarity:a.similarity image:shot];
     }
     // 识字是异步的 Vision 请求，用信号量同步到执行队列
@@ -302,7 +383,10 @@
         result = hits;
         dispatch_semaphore_signal(sem);
     }];
-    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+    // 轮询式等待：急停时能立刻跳出，不再干等满 10 秒
+    while (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC)) != 0) {
+        if (_stopRequested) break;
+    }
     return result;
 }
 

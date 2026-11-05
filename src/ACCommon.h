@@ -56,6 +56,10 @@ static NSString * const kACKeyVolumeStop         = @"LBB5_音量键急停";
 static NSString * const kACKeyInjectChannel      = @"LBB5_注入通道";            // 0=UITouch 1=全局派发 2=HID入队(推荐)
 static NSString * const kACKeyRoundInterval      = @"LBB5_每轮间隔毫秒";        // 每执行完一轮动作后的停顿
 static NSString * const kACKeyHeadless           = @"LBB5_无界面模式";          // 不创建悬浮窗口，触摸100%归宿主/原版
+static NSString * const kACKeyUseOriginalEngine  = @"LBB5_使用原版引擎";        // 默认关：用自带引擎，不依赖原版
+static NSString * const kACKeyAutoStopKeywords   = @"LBB5_自动停止关键词";      // 逗号分隔，OCR 命中即停止
+static NSString * const kACKeyAutoStopCheckMs    = @"LBB5_停止检测间隔毫秒";    // 每隔多久 OCR 检查一次
+static NSString * const kACKeyDemoInstalled      = @"LBB5_示范脚本已安装";      // 内置脚本只装一次
 
 // ---------- 通知 ----------
 static NSString * const kACNotifyRunnerState     = @"LBB5_整体任务执行状态变更通知";

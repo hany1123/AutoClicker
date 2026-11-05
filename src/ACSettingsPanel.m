@@ -10,6 +10,7 @@
 #import "ACFloatingPanel.h"
 #import "ACActionEditor.h"
 #import "ACOriginalBridge.h"
+#import "ACScriptManager.h"
 #import <objc/runtime.h>
 
 typedef void (^ACRowAction)(UIView *control);
@@ -170,14 +171,35 @@ static char kACFieldKey;
     else if ([key isEqualToString:@"overall"]) c.overallRepeat = MAX(0, (NSInteger)v);
     else if ([key isEqualToString:@"bundle"])  c.autoStartBundleFilter = tf.text ?: @"";
     else if ([key isEqualToString:@"script"])  c.autoStartScriptName = tf.text ?: @"";
+    else if ([key isEqualToString:@"stopKeywords"]) c.autoStopKeywords = tf.text ?: @"";
+    else if ([key isEqualToString:@"stopCheckMs"])  c.autoStopCheckMs = MAX(300, (NSInteger)v);
     else if ([key isEqualToString:@"timedStart"]) c.timedStartSec = (NSInteger)v;
     else if ([key isEqualToString:@"timedStop"])  c.timedStopSec = (NSInteger)v;
+    else if ([key isEqualToString:@"timedStartHM"]) c.timedStartSec = [self parseClock:tf.text def:c.timedStartSec];
+    else if ([key isEqualToString:@"timedStopHM"])  c.timedStopSec  = [self parseClock:tf.text def:c.timedStopSec];
     else if ([key isEqualToString:@"roundMs"])    c.roundIntervalMs = MAX(20, (NSInteger)v);
     else if ([key isEqualToString:@"channel"]) {
         NSInteger ch = (NSInteger)v;
         if (ch < 0 || ch > 2) ch = 2;
         c.injectChannel = ch;
     }
+}
+
+// 定时输入既支持 HH:MM，也兼容原来的"当天秒数/-1"
+- (NSInteger)parseClock:(NSString *)s def:(NSInteger)def {
+    NSString *t = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    if ([t isEqualToString:@"-1"] || t.length == 0) return -1;
+    NSArray *p = [t componentsSeparatedByCharactersInSet:
+                  [NSCharacterSet characterSetWithCharactersInString:@":："]];
+    if (p.count == 2) {
+        NSInteger h = [p[0] integerValue], m = [p[1] integerValue];
+        if (h >= 0 && h < 24 && m >= 0 && m < 60) return h * 3600 + m * 60;
+    }
+    return (NSInteger)[t doubleValue];
+}
+- (NSString *)clockString:(NSInteger)sec {
+    if (sec < 0) return @"-1";
+    return [NSString stringWithFormat:@"%02ld:%02ld", (long)(sec / 3600), (long)((sec / 60) % 60)];
 }
 
 #pragma mark - 内容
@@ -194,6 +216,11 @@ static char kACFieldKey;
        placeholder:@"3" key:@"delay"];
     [self inputRow:@"自动执行脚本名（空=当前配置）" value:c.autoStartScriptName
        placeholder:@"留空使用当前动作" key:@"script"];
+    [self inputRow:@"自动停止关键词（逗号分隔，空=关）" value:c.autoStopKeywords
+       placeholder:@"提醒我每天来" key:@"stopKeywords"];
+    [self inputRow:@"停止检测间隔（毫秒）"
+             value:[NSString stringWithFormat:@"%ld", (long)c.autoStopCheckMs]
+       placeholder:@"1200" key:@"stopCheckMs"];
     [self inputRow:@"自动执行整体次数（-1跟随/0无限）"
              value:[NSString stringWithFormat:@"%ld", (long)c.autoStartOverallRepeat]
        placeholder:@"-1" key:@"repeat"];
@@ -227,17 +254,39 @@ static char kACFieldKey;
     [self inputRow:@"每轮间隔（毫秒，点击频率）"
              value:[NSString stringWithFormat:@"%ld", (long)c.roundIntervalMs]
        placeholder:@"500" key:@"roundMs"];
-    [self inputRow:@"定时启动（当天秒数，-1关闭）"
-             value:[NSString stringWithFormat:@"%ld", (long)c.timedStartSec]
-       placeholder:@"-1" key:@"timedStart"];
-    [self inputRow:@"定时停止（当天秒数，-1关闭）"
-             value:[NSString stringWithFormat:@"%ld", (long)c.timedStopSec]
-       placeholder:@"-1" key:@"timedStop"];
+    [self inputRow:@"定时启动（HH:MM，-1关闭）"
+             value:[self clockString:c.timedStartSec]
+       placeholder:@"08:30" key:@"timedStartHM"];
+    [self inputRow:@"定时停止（HH:MM，-1关闭）"
+             value:[self clockString:c.timedStopSec]
+       placeholder:@"22:00" key:@"timedStopHM"];
+    [self switchRow:@"使用原版引擎（默认关，用自带引擎）" on:c.useOriginalEngine changed:^(UIView *v) {
+        [ACConfig shared].useOriginalEngine = [(UISwitch *)v isOn];
+    }];
 
     [self section:@"③  动作列表与脚本"];
     [self buttonRow:[NSString stringWithFormat:@"动作列表：%lu 个（点此添加/编辑动作）",
                      (unsigned long)c.actions.count] action:^(UIView *v) {
         [[ACActionEditor shared] showInWindow:_host];
+    }];
+    [self buttonRow:@"📂 脚本管理（加载/另存/重命名/删除/导入导出）" action:^(UIView *v) {
+        [[ACScriptManager shared] showInWindow:_host];
+    }];
+    [self buttonRow:@"⭐ 加载内置示范脚本（免费听→解锁→循环→自动停）" action:^(UIView *v) {
+        ACConfig *cfg = [ACConfig shared];
+        [cfg installBuiltinDemoScriptIfNeeded];
+        NSString *n = [cfg builtinDemoScriptName];
+        NSArray *list = [cfg loadScript:n error:nil];
+        NSDictionary *raw = [cfg loadScriptRaw:n error:nil] ?: @{};
+        if (list.count) {
+            cfg.actions = [list mutableCopy];
+            [cfg applyScriptMeta:raw];
+            [cfg saveCurrentIfNeeded];
+            [[ACFloatingPanel shared] flashToast:
+                [NSString stringWithFormat:@"已加载示范 %lu 个动作，可到动作列表改文字", (unsigned long)list.count]];
+        } else {
+            [[ACFloatingPanel shared] flashToast:@"示范脚本读取失败"];
+        }
     }];
     [self buttonRow:@"保存当前配置（自动保存）" action:^(UIView *v) {
         [[ACConfig shared] saveCurrentIfNeeded];
@@ -305,20 +354,22 @@ static char kACFieldKey;
     [self switchRow:@"触摸轨迹圆环" on:c.touchRing changed:^(UIView *v) { [ACConfig shared].touchRing = [(UISwitch *)v isOn]; }];
 
     [self section:@"⑥  说明"];
-    UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(12, _y, [self rowWidth], 90)];
+    UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(12, _y, [self rowWidth], 205)];
     note.numberOfLines = 0;
     note.font = [UIFont systemFontOfSize:11];
     note.textColor = ACPanelMuted;
-    note.text = @"【原版增强模式】需与原版连点器同时注入：\n"
-                 "1. 动作在原版悬浮面板里配置（原版功能照常用）\n"
-                 "2. 在原版里手动执行一次（捕获原版执行器）\n"
-                 "3. 打开随启动自动执行 → 以后 App 启动自动开跑\n\n"
-                 "若屏幕/原版面板仍点不动：打开「无 UI 模式」并重启 App，\n"
-                 "插件不再创建任何窗口，触摸 100% 归宿主和原版；\n"
-                 "无 UI 时连按 3 次音量键可唤出设置面板。\n"
-                 "任何时刻按音量键或点悬浮球即可急停。";
+    note.text = @"【自带引擎】默认不依赖原版，动作/脚本全在本插件里配置：\n"
+                 "动作列表可添加 9 种动作（点击/双击/长按/滑动/等待/识图/识色/识字/录制），\n"
+                 "每个动作都能设执行次数与「每次动作等待」控制点击频率，并可屏幕选点。\n"
+                 "脚本管理支持另存/加载/重命名/删除/复制 JSON/粘贴导入/设为自启脚本。\n"
+                 "识字支持 * 通配（如 解锁第*天，*=1~30），{1-30} 会展开成具体天数。\n"
+                 "「自动停止关键词」命中屏幕文字后自动停（示范脚本用它停工）。\n\n"
+                 "定时启动/停止直接填 HH:MM（如 08:30）。\n"
+                 "急停四通道：音量键 / 点悬浮球 / 长按悬浮球 / 屏幕三连击。\n"
+                 "若仍出现触摸拦截：打开「无 UI 模式」并重启 App；\n"
+                 "无 UI 时连按 3 次音量键可唤出设置面板。";
     [_scroll addSubview:note];
-    _y += 96;
+    _y += 212;
 }
 
 - (void)editActions {

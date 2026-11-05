@@ -113,11 +113,47 @@
 
 #pragma mark - 识字（Vision）
 
+// 关键词匹配增强：
+//   · `*` 通配任意内容（如「免费听*天」「解锁第*天」，* 代表 1~30 的数字）
+//   · `{1-30}` 展开成 30 个具体天数（OCR 对纯数字更准时的备选写法）
+//   · 比较时去掉空格，兼容 OCR 把「第 3 天」识别成带空格
+static NSArray<NSString *> *ACExpandKeyword(NSString *p) {
+    NSRange r = [p rangeOfString:@"{1-30}"];
+    if (r.location == NSNotFound) return @[p];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSInteger i = 1; i <= 30; i++) {
+        [out addObject:[p stringByReplacingCharactersInRange:r
+                             withString:[NSString stringWithFormat:@"%ld", (long)i]]];
+    }
+    return out;
+}
+static BOOL ACKeywordMatchesLine(NSString *pattern, NSString *line) {
+    NSString *p = [[pattern stringByReplacingOccurrencesOfString:@" " withString:@""]
+                   stringByReplacingOccurrencesOfString:@"\n" withString:@""];
+    NSString *l = [[line stringByReplacingOccurrencesOfString:@" " withString:@""]
+                   stringByReplacingOccurrencesOfString:@"\n" withString:@""];
+    if (!p.length) return NO;
+    if (![p containsString:@"*"]) return [l containsString:p];
+    NSArray *parts = [p componentsSeparatedByString:@"*"];
+    NSUInteger cursor = 0;
+    for (NSString *seg in parts) {
+        if (!seg.length) continue;
+        if (cursor > l.length) return NO;
+        NSRange found = [l rangeOfString:seg options:0 range:NSMakeRange(cursor, l.length - cursor)];
+        if (found.location == NSNotFound) return NO;
+        cursor = NSMaxRange(found);
+    }
+    return YES;
+}
+
 - (void)recognizeTexts:(NSArray<NSString *> *)texts
                precise:(BOOL)precise
                 regions:(NSArray<NSValue *> *)regions
              completion:(void (^)(NSArray<ACHit *> *hits))completion {
-    UIImage *shot = [self screenshot];
+    // 截图必须在主线程；从任务队列调用时也切回来，避免 UIKit 截图偶尔返回空图
+    __block UIImage *shot = nil;
+    if ([NSThread isMainThread]) shot = [self screenshot];
+    else dispatch_sync(dispatch_get_main_queue(), ^{ shot = [self screenshot]; });
     if (!shot || !shot.CGImage) { if (completion) completion(@[]); return; }
 
     VNRecognizeTextRequest *req = [[VNRecognizeTextRequest alloc] init];
@@ -139,8 +175,11 @@
                 NSString *line = cands.count ? cands[0].string : @"";
                 if (!line.length) continue;
                 BOOL matched = texts.count == 0;
-                for (NSString *t in texts) {
-                    if ([line containsString:t]) { matched = YES; break; }
+                for (NSString *raw in texts) {
+                    for (NSString *t in ACExpandKeyword([raw description])) {
+                        if (ACKeywordMatchesLine(t, line)) { matched = YES; break; }
+                    }
+                    if (matched) break;
                 }
                 if (!matched) continue;
                 // Vision 的 boundingBox 是归一化且 Y 轴朝上，转成 UIKit 点坐标

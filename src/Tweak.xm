@@ -20,6 +20,11 @@ static UIView *g_shieldView = nil;
 BOOL gACDiagTouchReached = NO;
 double gACDiagDeadline = 0.0;
 
+// —— 真实用户"三连击屏幕"急停（1.3 秒内 3 次触摸开始）——
+// 只在任务运行中检测；注入中的合成触摸不计入，避免自动点击把自己停掉
+static NSInteger gACStopTapCount = 0;
+static double    gACStopTapLast  = 0.0;
+
 #pragma mark - 辅助功能：防录屏 / 自动关闭弹窗
 
 static void ACUpdateCaptureShield(void) {
@@ -79,6 +84,20 @@ static void ACCloseSystemPopup(void) {
     if (gACDiagDeadline > 0 && [[NSProcessInfo processInfo] systemUptime] < gACDiagDeadline
         && event.allTouches.count > 0) {
         gACDiagTouchReached = YES;
+    }
+    // 用户真实三连击 = 急停（音量键收不到时的可靠兜底）
+    if ([ACTaskRunner shared].running && ![HIDTouch syntheticTouchInFlight]) {
+        for (UITouch *t in event.allTouches) {
+            if (t.phase != UITouchPhaseBegan) continue;
+            double now = [[NSProcessInfo processInfo] systemUptime];
+            if (now - gACStopTapLast > 1.3) gACStopTapCount = 0;
+            gACStopTapLast = now;
+            if (++gACStopTapCount >= 3) {
+                gACStopTapCount = 0;
+                [ACTaskRunner emergencyStop];
+                break;
+            }
+        }
     }
     %orig;
 }

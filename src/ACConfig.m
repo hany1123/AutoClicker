@@ -93,8 +93,13 @@ static NSString * const kACScriptFolder      = @"连点器5.0配置/脚本";
     if (_injectChannel < 0 || _injectChannel > 2) _injectChannel = 2;
     _roundIntervalMs          = [self intFor:kACKeyRoundInterval def:500];
     _headlessMode             = [self boolFor:kACKeyHeadless def:NO];
+    _useOriginalEngine        = [self boolFor:kACKeyUseOriginalEngine def:NO];
+    _autoStopKeywords         = [self stringFor:kACKeyAutoStopKeywords def:@"提醒我每天来"];
+    _autoStopCheckMs          = [self intFor:kACKeyAutoStopCheckMs def:1200];
+    if (_autoStopCheckMs < 300) _autoStopCheckMs = 300;
 
     [self restoreCurrentIfNeeded];
+    [self installBuiltinDemoScriptIfNeeded];
 }
 
 // ------- 属性 setter 统一落盘 -------
@@ -124,6 +129,8 @@ AC_BOOL_PROP(_autoStartCountdown,         AutoStartCountdown,         kACKeyAuto
 AC_BOOL_PROP(_volumeKeyStop,              VolumeKeyStop,              kACKeyVolumeStop)
 AC_BOOL_PROP(_showTapMarker,              ShowTapMarker,              kACKeyShowTapMarker)
 AC_BOOL_PROP(_headlessMode,               HeadlessMode,               kACKeyHeadless)
+AC_BOOL_PROP(_useOriginalEngine,          UseOriginalEngine,          kACKeyUseOriginalEngine)
+AC_INT_PROP(_autoStopCheckMs,   AutoStopCheckMs,   kACKeyAutoStopCheckMs)
 AC_INT_PROP(_floatShape,    FloatShape,    kACKeyFloatShape)
 AC_INT_PROP(_overallRepeat, OverallRepeat, kACKeyOverallRepeat)
 AC_INT_PROP(_timedStartSec, TimedStartSec, kACKeyTimedStart)
@@ -136,6 +143,7 @@ AC_DBL_PROP(_autoStartMinGap, AutoStartMinGap, kACKeyAutoStartMinGap)
 AC_STR_PROP(_touchText,             TouchText,             kACKeyTouchText)
 AC_STR_PROP(_autoStartScriptName,   AutoStartScriptName,   kACKeyAutoStartScript)
 AC_STR_PROP(_autoStartBundleFilter, AutoStartBundleFilter, kACKeyAutoStartBundle)
+AC_STR_PROP(_autoStopKeywords,      AutoStopKeywords,      kACKeyAutoStopKeywords)
 
 #pragma mark - 脚本文件管理
 
@@ -169,10 +177,22 @@ AC_STR_PROP(_autoStartBundleFilter, AutoStartBundleFilter, kACKeyAutoStartBundle
     if ([name isEqualToString:kACCurrentConfigFile.stringByDeletingPathExtension] || [name isEqualToString:@"当前配置"]) {
         if (error) *error = [NSError errorWithDomain:@"LBB5" code:2 userInfo:@{NSLocalizedDescriptionKey:@"名称已保留"}]; return NO;
     }
-    NSDictionary *root = @{@"格式版本": @(1),
+    NSDictionary *root = @{@"格式版本": @(3),
                            @"名称": name,
                            @"整体执行次数": @(_overallRepeat),
+                           @"每轮间隔毫秒": @(_roundIntervalMs),
+                           @"自动停止关键词": [self stopKeywordArray],
+                           @"停止检测间隔毫秒": @(_autoStopCheckMs),
+                           @"创建时间": @([[NSDate date] timeIntervalSince1970]),
                            @"动作列表": [ACAction dictionariesFromActions:actions]};
+    return [self saveScriptRaw:root name:name error:error];
+}
+
+- (BOOL)saveScriptRaw:(NSDictionary *)root name:(NSString *)name error:(NSError **)error {
+    if (!name.length) { if (error) *error = [NSError errorWithDomain:@"LBB5" code:1 userInfo:@{NSLocalizedDescriptionKey:@"名称不能为空"}]; return NO; }
+    if ([name isEqualToString:kACCurrentConfigFile.stringByDeletingPathExtension] || [name isEqualToString:@"当前配置"]) {
+        if (error) *error = [NSError errorWithDomain:@"LBB5" code:2 userInfo:@{NSLocalizedDescriptionKey:@"名称已保留"}]; return NO;
+    }
     NSData *data = [NSJSONSerialization dataWithJSONObject:root options:NSJSONWritingPrettyPrinted error:error];
     if (!data) return NO;
     return [data writeToFile:[self pathForScript:name] options:NSDataWritingAtomic error:error];
@@ -206,9 +226,12 @@ AC_STR_PROP(_autoStartBundleFilter, AutoStartBundleFilter, kACKeyAutoStartBundle
 - (void)saveCurrentIfNeeded {
     if (!self.autoSave) return;
     NSString *path = [[self scriptsDirectory] stringByAppendingPathComponent:kACCurrentConfigFile];
-    NSDictionary *root = @{@"格式版本": @(1),
+    NSDictionary *root = @{@"格式版本": @(3),
                            @"名称": @"当前配置",
                            @"整体执行次数": @(_overallRepeat),
+                           @"每轮间隔毫秒": @(_roundIntervalMs),
+                           @"自动停止关键词": [self stopKeywordArray],
+                           @"停止检测间隔毫秒": @(_autoStopCheckMs),
                            @"动作列表": [ACAction dictionariesFromActions:_actions]};
     NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
     [data writeToFile:path options:NSDataWritingAtomic error:nil];
@@ -221,7 +244,74 @@ AC_STR_PROP(_autoStartBundleFilter, AutoStartBundleFilter, kACKeyAutoStartBundle
     NSDictionary *d = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     if (![d isKindOfClass:[NSDictionary class]]) return;
     _actions = [[ACAction actionsFromArray:ACArr(d, @"动作列表", @"actions")] mutableCopy] ?: [NSMutableArray array];
-    _overallRepeat = (NSInteger)ACNum(d, @"整体执行次数", @"overallRepeat", 0);
+    [self applyScriptMeta:d];
+}
+
+#pragma mark - 自动停止关键词 / 脚本元数据
+
+- (NSArray<NSString *> *)stopKeywordArray {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *t in [_autoStopKeywords componentsSeparatedByCharactersInSet:
+         [NSCharacterSet characterSetWithCharactersInString:@",，;；"]]) {
+        NSString *s = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (s.length) [out addObject:s];
+    }
+    return out;
+}
+
+// 加载脚本时把脚本自带的执行参数一起应用（不写死在脚本动作里，方便用户改）
+- (void)applyScriptMeta:(NSDictionary *)raw {
+    if (![raw isKindOfClass:[NSDictionary class]]) return;
+    _overallRepeat = (NSInteger)ACNum(raw, @"整体执行次数", @"overallRepeat", _overallRepeat);
+    _roundIntervalMs = (NSInteger)ACNum(raw, @"每轮间隔毫秒", @"roundIntervalMs", _roundIntervalMs);
+    NSInteger chk = (NSInteger)ACNum(raw, @"停止检测间隔毫秒", @"autoStopCheckMs", _autoStopCheckMs);
+    if (chk >= 300) _autoStopCheckMs = chk;
+    id kw = raw[@"自动停止关键词"] ?: raw[@"stopKeywords"];
+    if ([kw isKindOfClass:[NSArray class]]) {
+        _autoStopKeywords = [(NSArray *)kw componentsJoinedByString:@","];
+    } else if ([kw isKindOfClass:[NSString class]]) {
+        _autoStopKeywords = kw;
+    }
+}
+
+#pragma mark - 内置示范脚本
+
+- (NSString *)builtinDemoScriptName { return @"示范_免费听书自动解锁"; }
+
+// 首次启动写入一份可编辑的示范脚本；用户可在「脚本管理」里加载、在动作编辑器里改文字
+- (void)installBuiltinDemoScriptIfNeeded {
+    NSString *name = [self builtinDemoScriptName];
+    if ([[self scriptNames] containsObject:name]) return;
+    if ([self boolFor:kACKeyDemoInstalled def:NO]) return;   // 用户删掉后不反复重建
+
+    NSDictionary *tap1 = @{@"类型": @"识字", @"备注": @"① 点「免费听*天」入口",
+        @"识别文本列表": @[@"免费听*天"], @"识字精确模式": @(NO),
+        @"识别成功后点击目标": @(YES), @"执行次数": @(1),
+        @"每次动作等待时间": @(800), @"匹配相似度": @(0.80)};
+    NSDictionary *tap2 = @{@"类型": @"识字", @"备注": @"② 出现「解锁第*天」时点它（*=1~30）",
+        @"识别文本列表": @[@"解锁第*天", @"解锁第{1-30}天"], @"识字精确模式": @(NO),
+        @"识别成功后点击目标": @(YES), @"执行次数": @(1),
+        @"每次动作等待时间": @(800), @"匹配相似度": @(0.80)};
+    NSDictionary *tap3 = @{@"类型": @"识字", @"备注": @"③ 点「立即解锁」",
+        @"识别文本列表": @[@"立即解锁"], @"识字精确模式": @(NO),
+        @"识别成功后点击目标": @(YES), @"执行次数": @(1),
+        @"每次动作等待时间": @(1200), @"匹配相似度": @(0.80)};
+    NSDictionary *wait = @{@"类型": @"等待", @"备注": @"④ 等 1.5 秒再进入下一轮",
+        @"等待时间": @(1500), @"执行次数": @(1), @"每次动作等待时间": @(0)};
+
+    NSDictionary *root = @{
+        @"格式版本": @(3),
+        @"名称": name,
+        @"说明": @"示范：免费听*天 → 解锁第*天 → 立即解锁 → 循环；屏幕上出现「提醒我每天来」自动停止。所有文字都在动作列表里，可自行修改；* 匹配 1~30 的数字，{1-30} 会展开成 30 个具体天数。",
+        @"整体执行次数": @(0),
+        @"每轮间隔毫秒": @(1500),
+        @"自动停止关键词": @[@"提醒我每天来"],
+        @"停止检测间隔毫秒": @(1200),
+        @"动作列表": @[tap1, tap2, tap3, wait]
+    };
+    [self saveScriptRaw:root name:name error:nil];
+    [self setBool:YES for:kACKeyDemoInstalled];
+    ACLog(@"已安装内置示范脚本「%@」", name);
 }
 
 @end

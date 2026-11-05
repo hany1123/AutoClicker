@@ -38,6 +38,9 @@ typedef NS_ENUM(NSInteger, ACInjectChannel) {
 
 // 底层：单指事件
 - (void)sendPhase:(ACTouchPhase)phase point:(CGPoint)point touchID:(NSUInteger)touchID;
+- (void)cancelAllTouches;   // 急停：抬起所有按下中的手指（防止点按住不放/卡触摸）
+// 是否有"注入中"的触摸在飞（用于把注入点击和用户真实三连击急停区分开）
++ (BOOL)syntheticTouchInFlight;
 
 // 高层动作
 - (void)tapAt:(CGPoint)p holdMs:(NSInteger)ms touchID:(NSUInteger)tid;
