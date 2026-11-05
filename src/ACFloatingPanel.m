@@ -331,12 +331,18 @@
             if (!app || app == self->_editingWindow) {
                 for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
                     if ([scene isKindOfClass:[UIWindowScene class]]) {
-                        UIWindow *w = ((UIWindowScene *)scene).keyWindow;
+                        UIWindow *w = nil;
+                        if (@available(iOS 15.0, *)) w = ((UIWindowScene *)scene).keyWindow;
                         if (w && w != self->_editingWindow) { app = w; break; }
                     }
                 }
             }
-            if (app && [app canBecomeKeyWindow]) [app makeKeyWindow];
+            if (app) {
+                // canBecomeKeyWindow/keyWindow(场景) 在新 SDK 标记为 iOS15+，做版本保护
+                BOOL canKey = YES;
+                if (@available(iOS 15.0, *)) canKey = [app canBecomeKeyWindow];
+                if (canKey) [app makeKeyWindow];
+            }
         }
     });
 }
