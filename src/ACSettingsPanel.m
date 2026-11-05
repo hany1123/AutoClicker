@@ -245,6 +245,7 @@ static char kACFieldKey;
     }];
 
     [self section:@"⑤  辅助功能（复刻原版）"];
+    [self switchRow:@"执行时显示点击位置（红色准星）" on:c.showTapMarker changed:^(UIView *v) { [ACConfig shared].showTapMarker = [(UISwitch *)v isOn]; }];
     [self switchRow:@"防录屏防截屏（被捕获时隐藏内容）" on:c.antiCapture changed:^(UIView *v) { [ACConfig shared].antiCapture = [(UISwitch *)v isOn]; }];
     [self switchRow:@"广告加速（AVPlayer 16 倍速）" on:c.adSpeed changed:^(UIView *v) { [ACConfig shared].adSpeed = [(UISwitch *)v isOn]; }];
     [self switchRow:@"拦截浏览器跳转" on:c.blockJump changed:^(UIView *v) { [ACConfig shared].blockJump = [(UISwitch *)v isOn]; }];

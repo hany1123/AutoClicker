@@ -22,6 +22,7 @@
 @property (nonatomic, assign) double autoStartMinGap;
 @property (nonatomic, assign) BOOL   autoStartCountdown;
 @property (nonatomic, assign) BOOL   volumeKeyStop;
+@property (nonatomic, assign) BOOL   showTapMarker;   // 执行时在点击位置显示准星光标
 
 // ---------- 原版设置项 ----------
 @property (nonatomic, assign) BOOL   antiCapture;

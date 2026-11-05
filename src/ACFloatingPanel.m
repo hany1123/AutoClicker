@@ -34,6 +34,7 @@
     UIView     *_menu;
     UILabel    *_status;
     UIView     *_trailLayer;
+    UIView     *_fxLayer;      // 点击准星光标层（独立于触摸轨迹，不受其开关影响）
     NSMutableArray<UIView *> *_highlights;
     CGPoint    _ballCenterBeforeDrag;
     BOOL       _menuShown;
@@ -88,6 +89,11 @@
         self->_trailLayer.backgroundColor = [UIColor clearColor];
         self->_trailLayer.userInteractionEnabled = NO;
         [self->_window addSubview:self->_trailLayer];
+
+        self->_fxLayer = [[UIView alloc] initWithFrame:bounds];
+        self->_fxLayer.backgroundColor = [UIColor clearColor];
+        self->_fxLayer.userInteractionEnabled = NO;
+        [self->_window addSubview:self->_fxLayer];
 
         self->_ball = [UIButton buttonWithType:UIButtonTypeCustom];
         self->_ball.frame = CGRectMake(bounds.size.width - 62, bounds.size.height * 0.35, 48, 48);
@@ -326,6 +332,46 @@
             UIButton *b = [self->_menu viewWithTag:100];
             [b setTitle:runner.running ? @"■  停止执行" : @"▶  开始执行" forState:UIControlStateNormal];
         }
+    });
+}
+
+- (void)showTapMarkerAt:(CGPoint)p {
+    if (![ACConfig shared].showTapMarker) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self->_fxLayer) return;
+        CGFloat s = 46;
+        UIColor *red = [UIColor colorWithRed:1.0 green:0.25 blue:0.2 alpha:1];
+        UIView *m = [[UIView alloc] initWithFrame:CGRectMake(0, 0, s, s)];
+        m.center = p;
+        m.backgroundColor = [UIColor clearColor];
+        m.userInteractionEnabled = NO;
+        m.layer.borderColor = red.CGColor;
+        m.layer.borderWidth = 2.5;
+        m.layer.cornerRadius = s / 2;
+        // 十字线
+        UIView *hl = [[UIView alloc] initWithFrame:CGRectMake(4, s/2 - 0.75, s - 8, 1.5)];
+        hl.backgroundColor = red;
+        UIView *vl = [[UIView alloc] initWithFrame:CGRectMake(s/2 - 0.75, 4, 1.5, s - 8)];
+        vl.backgroundColor = red;
+        [m addSubview:hl]; [m addSubview:vl];
+        // 中心点
+        UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(s/2 - 3, s/2 - 3, 6, 6)];
+        dot.backgroundColor = red;
+        dot.layer.cornerRadius = 3;
+        [m addSubview:dot];
+
+        [self->_fxLayer addSubview:m];
+        m.transform = CGAffineTransformMakeScale(1.8, 1.8);
+        m.alpha = 0;
+        [UIView animateWithDuration:0.12 animations:^{
+            m.transform = CGAffineTransformIdentity;
+            m.alpha = 1;
+        } completion:^(BOOL f) {
+            [UIView animateWithDuration:0.45 delay:0.18 options:UIViewAnimationOptionCurveEaseOut animations:^{
+                m.alpha = 0;
+                m.transform = CGAffineTransformMakeScale(0.8, 0.8);
+            } completion:^(BOOL f2) { [m removeFromSuperview]; }];
+        }];
     });
 }
 

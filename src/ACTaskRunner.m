@@ -6,6 +6,7 @@
 #import "ACRecognition.h"
 #import "ACRecorder.h"
 #import "ACConfig.h"
+#import "ACFloatingPanel.h"
 #import <unistd.h>
 
 @interface ACTaskRunner () {
@@ -115,6 +116,23 @@
     }
 }
 
+// 坐标越界保护：单位是点(pt)，用户常误填物理像素导致点击落空
+- (BOOL)pointOnScreen:(CGPoint)p {
+    CGRect b = [UIScreen mainScreen].bounds;
+    return p.x >= -1 && p.x <= b.size.width + 1 && p.y >= -1 && p.y <= b.size.height + 1;
+}
+- (BOOL)checkPoint:(CGPoint)p action:(ACAction *)a {
+    if ([self pointOnScreen:p]) return YES;
+    CGRect b = [UIScreen mainScreen].bounds;
+    ACLog(@"动作「%@」坐标 (%.0f, %.0f) 超出屏幕 0~%.0f × 0~%.0f，已跳过。注意坐标单位是点(pt)，像素需除以3",
+          a.note ?: ACActionTypeName(a.type), p.x, p.y, b.size.width, b.size.height);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.hintText = [NSString stringWithFormat:@"「%@」坐标越界(%.0f,%.0f)，已跳过",
+                         a.note ?: ACActionTypeName(a.type), p.x, p.y];
+    });
+    return NO;
+}
+
 - (void)runAction:(ACAction *)a depth:(NSInteger)depth {
     @autoreleasepool {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -127,12 +145,19 @@
                 NSArray<NSValue *> *pts = a.points.count ? a.points : @[[NSValue valueWithCGPoint:CGPointMake(a.x, a.y)]];
                 for (NSInteger i = 0; i < times && !_stopRequested; i++) {
                     NSUInteger tid = 200 + (NSUInteger)i;
-                    for (NSValue *v in pts) [[HIDTouch shared] tapAt:v.CGPointValue holdMs:a.tapHoldMs touchID:tid];
+                    for (NSValue *v in pts) {
+                        CGPoint p = v.CGPointValue;
+                        if (![self checkPoint:p action:a]) continue;
+                        [[ACFloatingPanel shared] showTapMarkerAt:p];
+                        [[HIDTouch shared] tapAt:p holdMs:a.tapHoldMs touchID:tid];
+                    }
                     if (![self cancellableWaitMs:a.perActionWaitMs]) return;
                 }
                 break;
             }
             case ACActionTypeDoubleTap: {
+                if (![self checkPoint:CGPointMake(a.x, a.y) action:a]) break;
+                [[ACFloatingPanel shared] showTapMarkerAt:CGPointMake(a.x, a.y)];
                 for (NSInteger i = 0; i < times && !_stopRequested; i++) {
                     [[HIDTouch shared] doubleTapAt:CGPointMake(a.x, a.y) holdMs:a.doubleTapHoldMs
                                               gapMs:a.doubleTapGapMs touchID:210 + (NSUInteger)i];
@@ -141,6 +166,8 @@
                 break;
             }
             case ACActionTypeLongPress: {
+                if (![self checkPoint:CGPointMake(a.x, a.y) action:a]) break;
+                [[ACFloatingPanel shared] showTapMarkerAt:CGPointMake(a.x, a.y)];
                 for (NSInteger i = 0; i < times && !_stopRequested; i++) {
                     [[HIDTouch shared] longPressAt:CGPointMake(a.x, a.y) holdMs:a.longPressMs touchID:220 + (NSUInteger)i];
                     if (![self cancellableWaitMs:a.perActionWaitMs]) return;
@@ -148,6 +175,11 @@
                 break;
             }
             case ACActionTypeSwipe: {
+                BOOL fromOk = [self checkPoint:a.swipeStart action:a];
+                BOOL toOk   = [self checkPoint:a.swipeEnd action:a];
+                if (!fromOk && !toOk) break;
+                [[ACFloatingPanel shared] showTapMarkerAt:a.swipeStart];
+                [[ACFloatingPanel shared] showTapMarkerAt:a.swipeEnd];
                 for (NSInteger i = 0; i < times && !_stopRequested; i++) {
                     NSUInteger tid = 230 + (NSUInteger)i;
                     if (a.tracks.count) {
@@ -181,6 +213,7 @@
                 [self showHighlights:hits];
                 if (a.clickTargetOnSuccess) {
                     ACHit *first = hits.firstObject;
+                    [[ACFloatingPanel shared] showTapMarkerAt:first.center];
                     [[HIDTouch shared] tapAt:first.center holdMs:a.tapHoldMs touchID:240];
                 }
                 if (a.successActions.count) [self runActions:a.successActions depth:depth + 1];

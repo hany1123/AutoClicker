@@ -12,5 +12,6 @@
 - (void)setTemporaryHidden:(BOOL)hidden;   // 截图/识别前临时隐藏
 - (void)updateState;
 - (void)openSettings;
+- (void)showTapMarkerAt:(CGPoint)p;   // 执行时在点击位置画红色准星（默认开）
 
 @end

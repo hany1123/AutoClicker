@@ -51,6 +51,7 @@ static NSString * const kACKeyAutoStartBundle    = @"LBB5_随启动目标Bundle"
 static NSString * const kACKeyAutoStartMinGap    = @"LBB5_随启动最小间隔秒";      // 防重复触发
 static NSString * const kACKeyAutoStartCountdown = @"LBB5_随启动倒计时提示";      // 悬浮球上显示 N 秒
 static NSString * const kACKeyAutoStartOnlyOnce  = @"LBB5_随启动仅一次";          // 每个进程生命周期只跑一次
+static NSString * const kACKeyShowTapMarker  = @"LBB5_执行时显示点击标记";
 static NSString * const kACKeyVolumeStop         = @"LBB5_音量键急停";
 
 // ---------- 通知 ----------

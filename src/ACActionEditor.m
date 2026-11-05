@@ -141,7 +141,9 @@
            onSave:(void (^)(NSArray<NSString *> *vals))onSave
             extra:(void (^)(UIAlertController *ac))extraBlock {
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:title
-        message:@"改完点保存；选点/排序/删除在下方按钮" preferredStyle:UIAlertControllerStyleAlert];
+        message:[NSString stringWithFormat:@"坐标单位是点(pt)不是像素（像素÷3）。本机范围 0~%.0f, 0~%.0f",
+                 [UIScreen mainScreen].bounds.size.width, [UIScreen mainScreen].bounds.size.height]
+        preferredStyle:UIAlertControllerStyleAlert];
     for (NSArray *p in pairs) {
         [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
             tf.placeholder = p[0];
