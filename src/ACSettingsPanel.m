@@ -14,6 +14,10 @@ typedef void (^ACRowAction)(UIView *control);
 static char kACRowActionKey;
 static char kACFieldKey;
 
+// 面板固定白底，文字必须写死深色，否则在暗色模式的宿主 App 里会变成"白底白字"
+#define ACPanelText   [UIColor colorWithWhite:0.15 alpha:1]
+#define ACPanelMuted  [UIColor colorWithWhite:0.45 alpha:1]
+
 @interface ACSettingsPanel () {
     UIView      *_mask;
     UIView      *_panel;
@@ -55,6 +59,7 @@ static char kACFieldKey;
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, w - 56, 46)];
     title.text = @"  连点器 5.0 · 设置";
     title.font = [UIFont boldSystemFontOfSize:16];
+    title.textColor = ACPanelText;
     [_panel addSubview:title];
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
     close.frame = CGRectMake(w - 52, 6, 44, 34);
@@ -97,6 +102,7 @@ static char kACFieldKey;
 - (void)switchRow:(NSString *)text on:(BOOL)on changed:(ACRowAction)action {
     UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(12, _y, [self rowWidth] - 64, 34)];
     l.text = text; l.font = [UIFont systemFontOfSize:13];
+    l.textColor = ACPanelText;
     [_scroll addSubview:l];
     UISwitch *s = [[UISwitch alloc] initWithFrame:CGRectMake(_scroll.frame.size.width - 64, _y + 2, 51, 31)];
     s.on = on; s.tag = (NSInteger)_fields.count + 9000;
@@ -109,12 +115,15 @@ static char kACFieldKey;
 - (void)inputRow:(NSString *)text value:(NSString *)value placeholder:(NSString *)ph key:(NSString *)key {
     UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(12, _y, [self rowWidth] - 130, 34)];
     l.text = text; l.font = [UIFont systemFontOfSize:13];
+    l.textColor = ACPanelText;
     [_scroll addSubview:l];
     UITextField *tf = [[UITextField alloc] initWithFrame:CGRectMake(_scroll.frame.size.width - 132, _y + 2, 120, 30)];
     tf.borderStyle = UITextBorderStyleRoundedRect;
     tf.font = [UIFont systemFontOfSize:12];
     tf.text = value;
-    tf.placeholder = ph;
+    tf.textColor = ACPanelText;
+    tf.attributedPlaceholder = [[NSAttributedString alloc] initWithString:(ph ?: @"")
+        attributes:@{NSForegroundColorAttributeName: ACPanelMuted, NSFontAttributeName: [UIFont systemFontOfSize:11]}];
     tf.keyboardType = ([key isEqualToString:@"bundle"] || [key isEqualToString:@"script"])
                       ? UIKeyboardTypeDefault : UIKeyboardTypeNumbersAndPunctuation;
     tf.backgroundColor = [UIColor whiteColor];
@@ -129,6 +138,7 @@ static char kACFieldKey;
     UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
     b.frame = CGRectMake(12, _y, [self rowWidth], 34);
     [b setTitle:text forState:UIControlStateNormal];
+    [b setTitleColor:ACPanelText forState:UIControlStateNormal];
     b.titleLabel.font = [UIFont systemFontOfSize:13];
     b.backgroundColor = [UIColor whiteColor];
     b.layer.cornerRadius = 8;
@@ -245,7 +255,7 @@ static char kACFieldKey;
     UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(12, _y, [self rowWidth], 90)];
     note.numberOfLines = 0;
     note.font = [UIFont systemFontOfSize:11];
-    note.textColor = [UIColor grayColor];
+    note.textColor = ACPanelMuted;
     note.text = @"坐标单位为屏幕点(pt)，可在「动作列表」里直接编辑 JSON 脚本。\n"
                  "自动执行流程：App 启动 → 等待界面 → 延迟 → 校验脚本 → 自动开始。\n"
                  "任何时刻按音量键或点悬浮球菜单「取消自动执行」即可急停。";

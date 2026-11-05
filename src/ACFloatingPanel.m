@@ -185,6 +185,7 @@
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
         b.frame = CGRectMake(12, 12 + i * 44, w - 24, 38);
         [b setTitle:titles[i] forState:UIControlStateNormal];
+        [b setTitleColor:[UIColor colorWithWhite:0.15 alpha:1] forState:UIControlStateNormal];
         b.titleLabel.font = [UIFont systemFontOfSize:14];
         b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
         b.titleEdgeInsets = UIEdgeInsetsMake(0, 8, 0, 0);
