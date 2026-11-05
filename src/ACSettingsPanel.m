@@ -352,6 +352,10 @@ static char kACFieldKey;
             [[ACFloatingPanel shared] flashToast:@"示范脚本读取失败"];
         }
     }];
+    [self buttonRow:@"♻️ 重置示范脚本（恢复中文识别参数）" action:^(UIView *v) {
+        [[ACConfig shared] rebuildBuiltinDemoScript];
+        [[ACFloatingPanel shared] flashToast:@"示范脚本已重置：精确模式=1、置信度=0.30，并已载入为当前配置"];
+    }];
     [self buttonRow:@"保存当前配置（自动保存）" action:^(UIView *v) {
         [[ACConfig shared] saveCurrentIfNeeded];
     }];

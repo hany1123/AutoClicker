@@ -29,11 +29,27 @@
                         tolerance:(NSInteger)tolerance
                             image:(UIImage *)image;
 
-// 识字：Vision OCR
+// 识字：Vision OCR（不限制置信度，供自动停止监视器用）
 - (void)recognizeTexts:(NSArray<NSString *> *)texts
                precise:(BOOL)precise
                 regions:(NSArray<NSValue *> *)regions
              completion:(void (^)(NSArray<ACHit *> *hits))completion;
+
+// 识字：带最低置信度阈值（动作编辑里的「相似度/置信度」框）
+- (void)recognizeTexts:(NSArray<NSString *> *)texts
+               precise:(BOOL)precise
+         minConfidence:(double)minConfidence
+                regions:(NSArray<NSValue *> *)regions
+             completion:(void (^)(NSArray<ACHit *> *hits))completion;
+
+// 识字测试/诊断：除命中结果外，还把屏幕上 OCR 到的每一行文字原样返回，
+// 方便直接看出「到底识别成了什么」，据此调整关键词。
+- (void)diagnoseTexts:(NSArray<NSString *> *)texts
+              precise:(BOOL)precise
+        minConfidence:(double)minConfidence
+           completion:(void (^)(NSArray<ACHit *> *hits,
+                                NSArray<NSString *> *lines,
+                                NSString *errorText))completion;
 
 // 识图：模板匹配（灰度归一化互相关，降采样加速）
 - (NSArray<ACHit *> *)matchImages:(NSArray<NSString *> *)imageBase64

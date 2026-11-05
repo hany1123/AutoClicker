@@ -3,6 +3,10 @@
 //
 #import "ACConfig.h"
 
+@interface ACConfig ()
+- (void)writeBuiltinDemoScript;
+@end
+
 static NSString * const kACCurrentConfigFile = @"当前配置.json";
 static NSString * const kACScriptFolder      = @"连点器5.0配置/脚本";
 
@@ -307,19 +311,31 @@ AC_STR_PROP(_defaultScriptName,     DefaultScriptName,     kACKeyDefaultScript)
     NSString *name = [self builtinDemoScriptName];
     if ([[self scriptNames] containsObject:name]) return;
     if ([self boolFor:kACKeyDemoInstalled def:NO]) return;   // 用户删掉后不反复重建
+    [self writeBuiltinDemoScript];
+}
 
-    NSDictionary *tap1 = @{@"类型": @"识字", @"备注": @"① 点「免费听*天」入口",
-        @"识别文本列表": @[@"免费听*天"], @"识字精确模式": @(NO),
+// 设置页「♻️ 重置示范脚本」：强制覆盖写入并载入为当前配置。
+// 旧版示范脚本里「精确模式=0 / 相似度=0.80」会让中文识别失效，用这个一键刷新。
+- (void)rebuildBuiltinDemoScript {
+    [self writeBuiltinDemoScript];
+    [self loadScriptIntoCurrent:[self builtinDemoScriptName]];
+}
+
+- (void)writeBuiltinDemoScript {
+    NSString *name = [self builtinDemoScriptName];
+
+    NSDictionary *tap1 =@{@"类型": @"识字", @"备注": @"① 点「免费听*天」入口",
+        @"识别文本列表": @[@"免费听*天"], @"识字精确模式": @(YES),
         @"识别成功后点击目标": @(YES), @"执行次数": @(1),
-        @"每次动作等待时间": @(800), @"匹配相似度": @(0.80)};
+        @"每次动作等待时间": @(800), @"匹配相似度": @(0.30)};
     NSDictionary *tap2 = @{@"类型": @"识字", @"备注": @"② 出现「解锁第*天」时点它（*=1~30）",
-        @"识别文本列表": @[@"解锁第*天", @"解锁第{1-30}天"], @"识字精确模式": @(NO),
+        @"识别文本列表": @[@"解锁第*天", @"解锁第{1-30}天"], @"识字精确模式": @(YES),
         @"识别成功后点击目标": @(YES), @"执行次数": @(1),
-        @"每次动作等待时间": @(800), @"匹配相似度": @(0.80)};
+        @"每次动作等待时间": @(800), @"匹配相似度": @(0.30)};
     NSDictionary *tap3 = @{@"类型": @"识字", @"备注": @"③ 点「立即解锁」",
-        @"识别文本列表": @[@"立即解锁"], @"识字精确模式": @(NO),
+        @"识别文本列表": @[@"立即解锁"], @"识字精确模式": @(YES),
         @"识别成功后点击目标": @(YES), @"执行次数": @(1),
-        @"每次动作等待时间": @(1200), @"匹配相似度": @(0.80)};
+        @"每次动作等待时间": @(1200), @"匹配相似度": @(0.30)};
     NSDictionary *wait = @{@"类型": @"等待", @"备注": @"④ 等 1.5 秒再进入下一轮",
         @"等待时间": @(1500), @"执行次数": @(1), @"每次动作等待时间": @(0)};
 

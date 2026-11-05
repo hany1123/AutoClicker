@@ -35,6 +35,7 @@
 // 内置示范脚本（首次启动写入脚本目录，用户可自由改名/编辑）
 - (NSString *)builtinDemoScriptName;
 - (void)installBuiltinDemoScriptIfNeeded;
+- (void)rebuildBuiltinDemoScript;         // 强制覆盖恢复示范脚本默认参数并载入为当前配置
 - (NSArray<NSString *> *)stopKeywordArray;   // 逗号分隔字符串 → 关键词数组
 - (void)applyScriptMeta:(NSDictionary *)raw; // 加载脚本时应用整体次数/间隔/停止关键词
 - (BOOL)loadScriptIntoCurrent:(NSString *)name; // 把某个脚本加载成当前配置（动作+全部参数）

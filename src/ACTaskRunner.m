@@ -379,7 +379,8 @@
     }
     // 识字是异步的 Vision 请求，用信号量同步到执行队列
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-    [r recognizeTexts:a.texts precise:a.preciseText regions:a.regions completion:^(NSArray<ACHit *> *hits) {
+    [r recognizeTexts:a.texts precise:a.preciseText minConfidence:a.similarity
+              regions:a.regions completion:^(NSArray<ACHit *> *hits) {
         result = hits;
         dispatch_semaphore_signal(sem);
     }];

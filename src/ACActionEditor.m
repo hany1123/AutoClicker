@@ -9,9 +9,36 @@
 #import "ACAction.h"
 #import "ACRecorder.h"
 #import "ACFloatingPanel.h"
+#import "ACRecognition.h"
 
 #define EDText  [UIColor colorWithWhite:0.15 alpha:1]
 #define EDMuted [UIColor colorWithWhite:0.45 alpha:1]
+
+// 输入框左侧固定标签：有值时 placeholder 会消失，必须给每个框一个看得懂的名字
+static NSString *ACShortLabel(NSString *label) {
+    if ([label hasPrefix:@"要识别的文字"])        return @"要找的文字";
+    if ([label hasPrefix:@"命中后点击"])          return @"认到就点1/0";
+    if ([label hasPrefix:@"精确模式"])            return @"中文精确1/0";
+    if ([label hasPrefix:@"相似度"])              return @"置信度0~1";
+    if ([label hasPrefix:@"执行次数"])            return @"执行次数";
+    if ([label hasPrefix:@"每次动作等待"])        return @"间隔ms";
+    if ([label hasPrefix:@"坐标X"])               return @"X";
+    if ([label hasPrefix:@"坐标Y"])               return @"Y";
+    if ([label hasPrefix:@"按下时长"])            return @"时长ms";
+    if ([label hasPrefix:@"双击间隔"])            return @"双击间隔";
+    if ([label hasPrefix:@"滑动起点X"])           return @"起X";
+    if ([label hasPrefix:@"滑动起点Y"])           return @"起Y";
+    if ([label hasPrefix:@"滑动终点X"])           return @"终X";
+    if ([label hasPrefix:@"滑动终点Y"])           return @"终Y";
+    if ([label hasPrefix:@"滑动步数"])            return @"步数";
+    if ([label hasPrefix:@"滑动时间"])            return @"时长ms";
+    if ([label hasPrefix:@"等待时长"])            return @"等待ms";
+    if ([label hasPrefix:@"识色坐标"])            return @"坐标点";
+    if ([label hasPrefix:@"目标颜色"])            return @"颜色值";
+    if ([label hasPrefix:@"识别区域"])            return @"区域";
+    if ([label hasPrefix:@"回放倍数"])            return @"倍数";
+    return [label substringToIndex:MIN(6, label.length)];
+}
 
 @interface ACActionEditor () <UITableViewDataSource, UITableViewDelegate> {
     UIWindow  *_host;
@@ -26,6 +53,10 @@
 }
 - (void)editActionFull:(ACAction *)a index:(NSInteger)idx;
 - (void)applyEditFields:(NSArray<NSString *> *)v toAction:(ACAction *)a specCount:(NSInteger)n;
+- (void)testOCRForAction:(ACAction *)a index:(NSInteger)idx
+                   alert:(UIAlertController *)ac specCount:(NSInteger)spec;
+- (void)showOCRResult:(NSArray<ACHit *> *)hits lines:(NSArray<NSString *> *)lines
+                error:(NSString *)err action:(ACAction *)a index:(NSInteger)idx;
 @end
 
 @implementation ACActionEditor
@@ -149,16 +180,50 @@
            fields:(NSArray *)pairs
            onSave:(void (^)(NSArray<NSString *> *vals))onSave
             extra:(void (^)(UIAlertController *ac))extraBlock {
+    // 识字动作单独给一份说明；六个框的完整版和旧版四框分别对应，别对不上号
+    NSArray *firstPair = pairs.count ? pairs.firstObject : nil;
+    NSString *firstLabel = firstPair.count ? [firstPair[0] description] : @"";
+    BOOL isFindText = [firstLabel hasPrefix:@"要识别的文字"];
+    NSString *msg;
+    if (isFindText && pairs.count >= 6) {
+        msg = @"每个框左边蓝色的字就是它的名字。\n"
+              @"① 支持 * 通配（解锁第*天 = 1~30 天）\n"
+              @"③ 中文务必填 1；④ 建议 0.30，别填 0.80\n"
+              @"⑥ 数字越小点得越快";
+    } else if (isFindText) {
+        msg = @"① 要找的文字(*通配) ② 认到就点1/0\n"
+              @"③ 中文填1 ④ 间隔ms\n"
+              @"每个框左边蓝色的字就是它的名字。";
+    } else {
+        msg = [NSString stringWithFormat:@"每个框左边蓝色的字就是它的名字。\n"
+               @"坐标单位是点(pt)不是像素（像素÷3）。本机范围 0~%.0f, 0~%.0f",
+               [UIScreen mainScreen].bounds.size.width, [UIScreen mainScreen].bounds.size.height];
+    }
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:title
-        message:[NSString stringWithFormat:@"坐标单位是点(pt)不是像素（像素÷3）。本机范围 0~%.0f, 0~%.0f",
-                 [UIScreen mainScreen].bounds.size.width, [UIScreen mainScreen].bounds.size.height]
-        preferredStyle:UIAlertControllerStyleAlert];
+        message:msg preferredStyle:UIAlertControllerStyleAlert];
+    NSArray<NSString *> *marks = @[@"①", @"②", @"③", @"④", @"⑤", @"⑥",
+                                   @"⑦", @"⑧", @"⑨", @"⑩"];
+    __block NSInteger no = 0;
     for (NSArray *p in pairs) {
+        NSInteger n = no++;
         [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
             tf.placeholder = p[0];
             tf.text = p[1];
             tf.textColor = [UIColor colorWithWhite:0.13 alpha:1];   // 写死深色，暗色模式宿主里也可见
             tf.backgroundColor = [UIColor whiteColor];               // 写死白底，防暗色模式白底白字
+            tf.font = [UIFont systemFontOfSize:12];
+            tf.clearButtonMode = UITextFieldClearButtonModeWhileEditing;
+            // 固定可见的左侧标签：不能只靠 placeholder，一旦框里有值 placeholder 就没了
+            UILabel *tag = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 84, 26)];
+            tag.text = [NSString stringWithFormat:@"%@ %@",
+                        marks[MIN(n, 9)], ACShortLabel(p[0])];
+            tag.font = [UIFont boldSystemFontOfSize:10];
+            tag.textColor = [UIColor colorWithRed:0.10 green:0.35 blue:0.75 alpha:1];
+            tag.textAlignment = NSTextAlignmentRight;
+            tag.adjustsFontSizeToFitWidth = YES;
+            tag.minimumScaleFactor = 0.7;
+            tf.leftView = tag;
+            tf.leftViewMode = UITextFieldViewModeAlways;
         }];
     }
     [ac addAction:[UIAlertAction actionWithTitle:@"💾 保存" style:UIAlertActionStyleDefault
@@ -621,6 +686,16 @@ static NSArray *ACColorsFromString(NSString *s) {
                 [ac addAction:[UIAlertAction actionWithTitle:@"⏺ 重新录制（去屏幕上操作）" style:UIAlertActionStyleDefault
                     handler:^(UIAlertAction *t) { [weak startRecordingFor:a]; }]];
             }
+            if (a.type == ACActionTypeFindText) {
+                [ac addAction:[UIAlertAction actionWithTitle:@"🔍 识字测试（识别当前屏幕）"
+                    style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
+                        // 先把弹窗里正在编辑的值应用回动作，测试用的就是刚填的关键词
+                        NSMutableArray<NSString *> *vals = [NSMutableArray array];
+                        for (UITextField *tf in ac.textFields) [vals addObject:tf.text ?: @""];
+                        [weak applyEditFields:vals toAction:a specCount:spec];
+                        [weak testOCRForAction:a index:idx alert:ac specCount:spec];
+                    }]];
+            }
             // —— 排序 / 复制 / 删除 ——
             [ac addAction:[UIAlertAction actionWithTitle:@"📋 复制此动作" style:UIAlertActionStyleDefault
                 handler:^(UIAlertAction *t) {
@@ -676,7 +751,8 @@ static NSArray *ACColorsFromString(NSString *s) {
             if (ts.count) a.texts = ts;
             a.clickTargetOnSuccess = [s(1) integerValue] != 0;
             a.preciseText = [s(2) integerValue] != 0;
-            a.similarity = [s(3) doubleValue] ?: 0.8;
+            // 识字这里是最低识别置信度，保持低位；填 0.80 会把中文结果全部过滤掉
+            a.similarity = MIN([s(3) doubleValue] ?: 0.30, 0.5);
             break;
         }
         case ACActionTypeFindColor:
@@ -697,6 +773,63 @@ static NSArray *ACColorsFromString(NSString *s) {
     // 通用：执行次数 + 每次动作等待（点击频率）
     a.repeatCount = MAX(1, (NSInteger)[s(n) integerValue]);
     a.perActionWaitMs = MAX(0, (NSInteger)[s(n + 1) integerValue]);
+}
+
+#pragma mark - 识字测试（把当前屏幕 OCR 到的原文列出来）
+
+// 关掉弹窗、隐藏插件窗口再截图，保证识别的是宿主 App 的真实画面
+- (void)testOCRForAction:(ACAction *)a index:(NSInteger)idx
+                   alert:(UIAlertController *)ac specCount:(NSInteger)spec {
+    (void)spec;
+    __weak typeof(self) weak = self;
+    UIWindow *host = _host;
+    [ac dismissViewControllerAnimated:YES completion:^{
+        host.hidden = YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [[ACRecognition shared] diagnoseTexts:a.texts precise:a.preciseText
+                minConfidence:a.similarity
+                completion:^(NSArray<ACHit *> *hits, NSArray<NSString *> *lines, NSString *errorText) {
+                    host.hidden = NO;
+                    [host makeKeyAndVisible];
+                    [weak showOCRResult:hits lines:lines error:errorText action:a index:idx];
+                }];
+        });
+    }];
+}
+
+- (void)showOCRResult:(NSArray<ACHit *> *)hits lines:(NSArray<NSString *> *)lines
+                error:(NSString *)err action:(ACAction *)a index:(NSInteger)idx {
+    NSMutableString *m = [NSMutableString string];
+    [m appendFormat:@"关键词：%@\n", [a.texts componentsJoinedByString:@"  /  "] ?: @"（空）"];
+    [m appendFormat:@"档位：%@（含中文自动走精确档）\n", a.preciseText ? @"精确" : @"快速→精确"];
+    [m appendFormat:@"最低置信度：%.2f（上限 0.50）\n\n", a.similarity];
+    if (err.length) [m appendFormat:@"❌ %@\n\n", err];
+    [m appendFormat:@"✅ 命中 %lu 处\n", (unsigned long)hits.count];
+    for (ACHit *h in hits) {
+        [m appendFormat:@"  · %@ @(%.0f, %.0f) 置信%.2f\n",
+         h.text ?: @"", h.center.x, h.center.y, h.score];
+    }
+    [m appendFormat:@"\n📄 屏幕上一共认到 %lu 行文字：\n", (unsigned long)lines.count];
+    if (!lines.count)
+        [m appendString:@"  （一行都没认到：请确认屏幕停在目标页面、且插件面板已收起）\n"];
+    NSInteger i = 0;
+    for (NSString *l in lines) {
+        if (i++ >= 20) break;
+        [m appendFormat:@"  %@\n", l];
+    }
+    if (lines.count > 20) [m appendFormat:@"  …还有 %lu 行\n", (unsigned long)(lines.count - 20)];
+    [m appendString:@"\n照着「认到的文字」改 ① 的关键词最准。"];
+
+    UIAlertController *r = [UIAlertController alertControllerWithTitle:@"🔍 识字测试结果"
+        message:m preferredStyle:UIAlertControllerStyleAlert];
+    [r addAction:[UIAlertAction actionWithTitle:@"📋 复制结果" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *x) { [UIPasteboard generalPasteboard].string = m; }]];
+    __weak typeof(self) weak = self;
+    [r addAction:[UIAlertAction actionWithTitle:@"返回编辑" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *x) { [weak editActionFull:a index:idx]; }]];
+    [r addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+    [_host.rootViewController presentViewController:r animated:YES completion:nil];
 }
 
 #pragma mark - 录制流程

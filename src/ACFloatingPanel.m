@@ -138,6 +138,7 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         // 我们只压宿主 App 的普通窗口。这样点原版面板时它的窗口先收到触摸。
         self->_window.windowLevel = UIWindowLevelAlert - 1;
         self->_window.backgroundColor = [UIColor clearColor];
+        self->_window.accessibilityIdentifier = @"LBB5_AC_WINDOW";  // 截图/OCR 时排除本窗口
         self->_window.hidden = NO;
         self->_window.userInteractionEnabled = YES;
         if (@available(iOS 13.0, *)) {
@@ -361,6 +362,7 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         _editingWindow = [[ACHitTestWindow alloc] initWithFrame:bounds];
         _editingWindow.acAllowKey = YES;   // 输入框需要键盘
         _editingWindow.windowLevel = UIWindowLevelAlert + 50;
+        _editingWindow.accessibilityIdentifier = @"LBB5_AC_WINDOW";  // 编辑窗抢了 keyWindow，OCR 必须排除
         _editingWindow.backgroundColor = [UIColor clearColor];
         _editingWindow.rootViewController = [[UIViewController alloc] init];
         // rootVC 的全屏 view 绝不能拦截触摸，否则设置面板关掉后窗口仍吞事件

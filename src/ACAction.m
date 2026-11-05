@@ -75,6 +75,9 @@
     a.clickTargetOnSuccess = ACBool(dict, @"识别成功后点击目标", @"clickTargetOnSuccess", YES);
     a.waitMs        = (NSInteger)ACNum(dict, @"等待时间", @"waitMs", 500);
     a.similarity    = ACNum(dict, @"匹配相似度", @"similarity", 0.85);
+    // 识字动作里相似度 = 最低识别置信度。旧示范脚本里的 0.80 会把中文结果几乎
+    // 全部过滤掉，加载时统一收敛到 0.30（执行层还有 0.5 上限保护）。
+    if (a.type == ACActionTypeFindText && a.similarity > 0.5) a.similarity = 0.30;
     a.playbackSpeed = ACNum(dict, @"录制回放倍数", @"playbackSpeed", 1.0);
     for (id e in ACArr(dict, @"录制事件列表", @"recordEvents")) {
         if ([e isKindOfClass:[NSDictionary class]]) [a.recordEvents addObject:e];

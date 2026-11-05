@@ -26,25 +26,57 @@
     return result;
 }
 
+// 插件窗口统一打了这个标记（见 ACFloatingPanel.m），截图时必须排除，
+// 否则编辑窗口抢了 keyWindow，OCR 截到的全是插件自己的界面 → 一个字都认不到。
+static BOOL ACIsPluginWindow(UIWindow *w) {
+    if ([[w accessibilityIdentifier] isEqualToString:@"LBB5_AC_WINDOW"]) return YES;
+    NSString *cn = NSStringFromClass([w class]);
+    return [cn containsString:@"ACHitTestWindow"];
+}
+
+static BOOL ACIsSystemOverlayWindow(UIWindow *w) {
+    NSString *cn = NSStringFromClass([w class]);
+    return [cn containsString:@"Keyboard"] || [cn containsString:@"TextEffects"] ||
+           [cn containsString:@"StatusBar"] || [cn containsString:@"Alert"] ||
+           [cn containsString:@"UIAlert"];
+}
+
 - (UIImage *)screenshotOnMain {
     if (self.beforeCapture) self.beforeCapture();
-    UIImage *img = nil;
-    UIWindow *window = nil;
-    if ([[UIApplication sharedApplication] respondsToSelector:@selector(keyWindow)]) {
-        window = [UIApplication sharedApplication].keyWindow;
+    CGRect bounds = [UIScreen mainScreen].bounds;
+
+    // 收集所有窗口，按 windowLevel 从低到高叠加绘制；跳过插件窗口和系统遮罩层。
+    // 这样即使设置面板/输入弹窗正开着，截到的仍是宿主 App 的真实画面。
+    NSMutableArray<UIWindow *> *wins = [NSMutableArray array];
+    if ([[UIApplication sharedApplication] respondsToSelector:@selector(windows)]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        [wins addObjectsFromArray:[UIApplication sharedApplication].windows];
+#pragma clang diagnostic pop
     }
-    if (!window) {
+    if (!wins.count) {
         for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
-            if ([scene isKindOfClass:[UIWindowScene class]]) {
-                for (UIWindow *w in ((UIWindowScene *)scene).windows) if (w.isKeyWindow) { window = w; break; }
-            }
-            if (window) break;
+            if ([scene isKindOfClass:[UIWindowScene class]])
+                [wins addObjectsFromArray:((UIWindowScene *)scene).windows];
         }
     }
-    CGRect bounds = window ? window.bounds : [UIScreen mainScreen].bounds;
+    [wins sortUsingComparator:^NSComparisonResult(UIWindow *a, UIWindow *b) {
+        return a.windowLevel < b.windowLevel ? NSOrderedAscending
+             : a.windowLevel > b.windowLevel ? NSOrderedDescending : NSOrderedSame;
+    }];
+
     UIGraphicsBeginImageContextWithOptions(bounds.size, NO, 0);
-    if (window) [window drawViewHierarchyInRect:bounds afterScreenUpdates:NO];
-    img = UIGraphicsGetImageFromCurrentImageContext();
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    for (UIWindow *w in wins) {
+        if (w.hidden || w.alpha < 0.01f) continue;
+        if (ACIsPluginWindow(w) || ACIsSystemOverlayWindow(w)) continue;
+        if (w.frame.size.width < bounds.size.width * 0.5) continue;
+        CGContextSaveGState(ctx);
+        CGContextTranslateCTM(ctx, w.frame.origin.x, w.frame.origin.y);
+        [w drawViewHierarchyInRect:w.bounds afterScreenUpdates:NO];
+        CGContextRestoreGState(ctx);
+    }
+    UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     if (self.afterCapture) self.afterCapture();
     return img;
@@ -127,11 +159,33 @@ static NSArray<NSString *> *ACExpandKeyword(NSString *p) {
     }
     return out;
 }
+// OCR 归一化：全角转半角、去掉空格标点、修正常见误识别（O→0、l/I→1）。
+// 「免费听 3O 天」「解锁第 l 天」这类 OCR 结果也能命中关键词。
+static NSCharacterSet *ACIgnoreChars(void) {
+    static NSCharacterSet *s = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        s = [NSCharacterSet characterSetWithCharactersInString:
+             @" \t\n\r　,.，。:：;；、!！?？()（）[]【】「」『』\"'—~～/\\·"];
+    });
+    return s;
+}
+static NSString *ACNormalizeLine(NSString *s) {
+    if (!s.length) return @"";
+    NSMutableString *out = [NSMutableString stringWithCapacity:s.length];
+    for (NSUInteger i = 0; i < s.length; i++) {
+        unichar c = [s characterAtIndex:i];
+        if (c >= 0xFF01 && c <= 0xFF5E) c -= 0xFEE0;          // 全角 → 半角
+        if ([ACIgnoreChars() characterIsMember:c]) continue;
+        if (c == 'O' || c == 'o' || c == 'Q' || c == '〇') c = '0';
+        if (c == 'l' || c == 'I' || c == '丨' || c == '|') c = '1';
+        [out appendFormat:@"%C", c];
+    }
+    return out;
+}
 static BOOL ACKeywordMatchesLine(NSString *pattern, NSString *line) {
-    NSString *p = [[pattern stringByReplacingOccurrencesOfString:@" " withString:@""]
-                   stringByReplacingOccurrencesOfString:@"\n" withString:@""];
-    NSString *l = [[line stringByReplacingOccurrencesOfString:@" " withString:@""]
-                   stringByReplacingOccurrencesOfString:@"\n" withString:@""];
+    NSString *p = ACNormalizeLine(pattern);
+    NSString *l = ACNormalizeLine(line);
     if (!p.length) return NO;
     if (![p containsString:@"*"]) return [l containsString:p];
     NSArray *parts = [p componentsSeparatedByString:@"*"];
@@ -145,35 +199,83 @@ static BOOL ACKeywordMatchesLine(NSString *pattern, NSString *line) {
     }
     return YES;
 }
+static BOOL ACContainsChinese(NSString *s) {
+    for (NSUInteger i = 0; i < s.length; i++) {
+        unichar c = [s characterAtIndex:i];
+        if (c >= 0x3400 && c <= 0x9FFF) return YES;
+    }
+    return NO;
+}
 
-- (void)recognizeTexts:(NSArray<NSString *> *)texts
-               precise:(BOOL)precise
-                regions:(NSArray<NSValue *> *)regions
-             completion:(void (^)(NSArray<ACHit *> *hits))completion {
-    // 截图必须在主线程；从任务队列调用时也切回来，避免 UIKit 截图偶尔返回空图
+// 中文关键词自动强制 Accurate 档：Fast 档在 iOS 上基本只认英文，
+// 会导致「免费听*天 / 解锁第*天 / 立即解锁」永远识别不到。
+- (VNRecognizeTextRequest *)ac_textRequestForKeywords:(NSArray<NSString *> *)texts
+                                              precise:(BOOL)precise {
+    BOOL needAccurate = precise;
+    if (!needAccurate) {
+        for (NSString *raw in texts) {
+            if (ACContainsChinese([raw description])) { needAccurate = YES; break; }
+        }
+    }
+    VNRecognizeTextRequest *req = [[VNRecognizeTextRequest alloc] init];
+    req.recognitionLevel = needAccurate ? VNRequestTextRecognitionLevelAccurate
+                                        : VNRequestTextRecognitionLevelFast;
+    req.usesLanguageCorrection = needAccurate;
+    @try {
+        // 简体中文 + 英文；个别系统版本不认这组语言时，
+        // ac_captureAndOCR 会自动退回系统默认语言再识别一次。
+        req.recognitionLanguages = @[@"zh-Hans", @"en-US"];
+    } @catch (NSException *e) {
+        ACLog(@"设置 OCR 语言失败: %@", e.reason);
+    }
+    return req;
+}
+
+// OCR 核心：命中结果 + 屏幕上识别到的每一行原文（识字测试用来看"到底认成了什么"）
+- (void)ac_captureAndOCR:(NSArray<NSString *> *)texts
+                 precise:(BOOL)precise
+           minConfidence:(double)minConfidence
+                 regions:(NSArray<NSValue *> *)regions
+              completion:(void (^)(NSArray<ACHit *> *hits,
+                                   NSArray<NSString *> *lines,
+                                   NSString *errorText))completion {
     __block UIImage *shot = nil;
     if ([NSThread isMainThread]) shot = [self screenshot];
     else dispatch_sync(dispatch_get_main_queue(), ^{ shot = [self screenshot]; });
-    if (!shot || !shot.CGImage) { if (completion) completion(@[]); return; }
-
-    VNRecognizeTextRequest *req = [[VNRecognizeTextRequest alloc] init];
-    req.recognitionLevel = precise ? VNRequestTextRecognitionLevelAccurate : VNRequestTextRecognitionLevelFast;
-    req.usesLanguageCorrection = precise;
-    if ([req respondsToSelector:@selector(setRecognitionLanguages:)]) {
-        req.recognitionLanguages = @[@"zh-Hans", @"zh-Hant", @"en-US"];
+    if (!shot || !shot.CGImage) {
+        if (completion) completion(@[], @[], @"截图失败：拿不到屏幕画面");
+        return;
     }
-    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:shot.CGImage
-                                                                          options:@{}];
+    VNRecognizeTextRequest *req = [self ac_textRequestForKeywords:texts precise:precise];
+    // 置信度上限保护：老配置里的 0.80 会把中文结果几乎全过滤掉，最高只按 0.5 算
+    double conf = MIN(MAX(minConfidence, 0.0), 0.5);
+    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc]
+        initWithCGImage:shot.CGImage options:@{}];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        VNRecognizeTextRequest *used = req;
         NSError *err = nil;
-        BOOL ok = [handler performRequests:@[req] error:&err];
-        NSMutableArray *hits = [NSMutableArray array];
+        BOOL ok = [handler performRequests:@[used] error:&err];
+        // 某些系统版本不支持显式语言设置，退回系统默认再试一次
+        if (!ok && req.recognitionLanguages.count) {
+            VNRecognizeTextRequest *fb = [[VNRecognizeTextRequest alloc] init];
+            fb.recognitionLevel = req.recognitionLevel;
+            fb.usesLanguageCorrection = req.usesLanguageCorrection;
+            VNImageRequestHandler *h2 = [[VNImageRequestHandler alloc]
+                initWithCGImage:shot.CGImage options:@{}];
+            err = nil;
+            if ([h2 performRequests:@[fb] error:&err]) { used = fb; ok = YES; }
+        }
+        NSMutableArray<ACHit *> *hits = [NSMutableArray array];
+        NSMutableArray<NSString *> *lines = [NSMutableArray array];
         if (ok) {
             CGFloat sx = shot.size.width, sy = shot.size.height;
-            for (VNRecognizedTextObservation *obs in (req.results ?: @[])) {
+            for (VNRecognizedTextObservation *obs in (used.results ?: @[])) {
                 NSArray<VNRecognizedText *> *cands = [obs topCandidates:1];
                 NSString *line = cands.count ? cands[0].string : @"";
+                double score = cands.count ? cands[0].confidence : 1.0;
                 if (!line.length) continue;
+                if (lines.count < 60) [lines addObject:line];
+                if (score < conf) continue;
                 BOOL matched = texts.count == 0;
                 for (NSString *raw in texts) {
                     for (NSString *t in ACExpandKeyword([raw description])) {
@@ -182,7 +284,6 @@ static BOOL ACKeywordMatchesLine(NSString *pattern, NSString *line) {
                     if (matched) break;
                 }
                 if (!matched) continue;
-                // Vision 的 boundingBox 是归一化且 Y 轴朝上，转成 UIKit 点坐标
                 CGRect bb = obs.boundingBox;
                 CGRect r = CGRectMake(bb.origin.x * sx,
                                       (1.0 - bb.origin.y - bb.size.height) * sy,
@@ -195,13 +296,49 @@ static BOOL ACKeywordMatchesLine(NSString *pattern, NSString *line) {
                 ACHit *h = [[ACHit alloc] init];
                 h.rect = r;
                 h.center = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
-                h.score = cands.count ? cands[0].confidence : 1.0;
+                h.score = score;
                 h.text = line;
                 [hits addObject:h];
             }
         }
-        dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(hits); });
+        NSString *errText = ok ? nil :
+            [NSString stringWithFormat:@"OCR 失败：%@（%ld）",
+             err.localizedDescription ?: @"未知错误", (long)err.code];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (completion) completion(hits, lines, errText);
+        });
     });
+}
+
+- (void)recognizeTexts:(NSArray<NSString *> *)texts
+               precise:(BOOL)precise
+                regions:(NSArray<NSValue *> *)regions
+             completion:(void (^)(NSArray<ACHit *> *hits))completion {
+    [self recognizeTexts:texts precise:precise minConfidence:0
+                 regions:regions completion:completion];
+}
+
+- (void)recognizeTexts:(NSArray<NSString *> *)texts
+               precise:(BOOL)precise
+         minConfidence:(double)minConfidence
+                regions:(NSArray<NSValue *> *)regions
+             completion:(void (^)(NSArray<ACHit *> *hits))completion {
+    [self ac_captureAndOCR:texts precise:precise minConfidence:minConfidence
+                   regions:regions
+                completion:^(NSArray<ACHit *> *hits, NSArray<NSString *> *lines, NSString *err) {
+        if (err.length) ACLog(@"%@", err);
+        if (completion) completion(hits);
+    }];
+}
+
+- (void)diagnoseTexts:(NSArray<NSString *> *)texts
+              precise:(BOOL)precise
+        minConfidence:(double)minConfidence
+           completion:(void (^)(NSArray<ACHit *> *hits,
+                                NSArray<NSString *> *lines,
+                                NSString *errorText))completion {
+    [self ac_captureAndOCR:texts precise:precise minConfidence:minConfidence
+                   regions:nil completion:completion];
 }
 
 #pragma mark - 识图（灰度 NCC 模板匹配）
