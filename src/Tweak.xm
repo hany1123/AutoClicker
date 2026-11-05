@@ -10,6 +10,7 @@
 #import "ACFloatingPanel.h"
 #import "ACRecorder.h"
 #import "ACTaskRunner.h"
+#import "ACOriginalBridge.h"
 #import "HIDTouch.h"
 #import <AVFoundation/AVFoundation.h>
 
@@ -116,6 +117,9 @@ completionHandler:(void (^)(BOOL success))completion {
 
         ACConfig *cfg = [ACConfig shared];
         (void)cfg;
+
+        // 挂钩原版连点器（若同时注入）：捕获原版执行器/面板实例，供自动执行调用
+        [ACOriginalBridge installHooks];
 
         // 触摸注入层预热（解析 IOHIDEvent 符号）
         (void)[HIDTouch shared];

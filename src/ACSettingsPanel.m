@@ -9,6 +9,7 @@
 #import "HIDTouch.h"
 #import "ACFloatingPanel.h"
 #import "ACActionEditor.h"
+#import "ACOriginalBridge.h"
 #import <objc/runtime.h>
 
 typedef void (^ACRowAction)(UIView *control);
@@ -266,6 +267,23 @@ static char kACFieldKey;
         });
     }];
 
+    [self buttonRow:@"🔍 原版引擎诊断（在原版手动执行一次后查看）" action:^(UIView *v) {
+        NSString *text = [ACOriginalBridge diagnosticText];
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"原版引擎诊断"
+            message:text.length > 1500
+                ? [[text substringToIndex:1500] stringByAppendingString:@"\n…（点「复制」看全部）"]
+                : text
+            preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"📋 复制完整内容" style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *a) {
+                [UIPasteboard generalPasteboard].string = text;
+                [[ACFloatingPanel shared] flashToast:@"诊断已复制，可粘贴发送"];
+            }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+        UIWindow *w = _host ?: [UIApplication sharedApplication].keyWindow;
+        [w.rootViewController presentViewController:ac animated:YES completion:nil];
+    }];
+
     [self section:@"⑤  辅助功能（复刻原版）"];
     [self switchRow:@"执行时显示点击位置（红色准星）" on:c.showTapMarker changed:^(UIView *v) { [ACConfig shared].showTapMarker = [(UISwitch *)v isOn]; }];
     [self switchRow:@"防录屏防截屏（被捕获时隐藏内容）" on:c.antiCapture changed:^(UIView *v) { [ACConfig shared].antiCapture = [(UISwitch *)v isOn]; }];
@@ -282,9 +300,12 @@ static char kACFieldKey;
     note.numberOfLines = 0;
     note.font = [UIFont systemFontOfSize:11];
     note.textColor = ACPanelMuted;
-    note.text = @"坐标单位为屏幕点(pt)，可在「动作列表」里直接编辑 JSON 脚本。\n"
-                 "自动执行流程：App 启动 → 等待界面 → 延迟 → 校验脚本 → 自动开始。\n"
-                 "任何时刻按音量键或点悬浮球菜单「取消自动执行」即可急停。";
+    note.text = @"【原版增强模式】需与原版连点器同时注入：\n"
+                 "1. 动作在原版悬浮面板里配置（原版功能照常用）\n"
+                 "2. 在原版里手动执行一次（捕获原版执行器）\n"
+                 "3. 打开随启动自动执行 → 以后 App 启动自动开跑\n\n"
+                 "若本插件动作列表非空则执行本插件的动作，为空则重跑原版当前配置。\n"
+                 "任何时刻按音量键或点悬浮球即可急停。";
     [_scroll addSubview:note];
     _y += 96;
 }

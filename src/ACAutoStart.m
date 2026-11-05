@@ -4,6 +4,7 @@
 #import "ACAutoStart.h"
 #import "ACConfig.h"
 #import "ACTaskRunner.h"
+#import "ACOriginalBridge.h"
 #import "HIDTouch.h"
 #import <AVFoundation/AVFoundation.h>
 #import <unistd.h>
@@ -214,7 +215,9 @@ static NSString * const kACVolumeChangedNotification = @"AVSystemController_Syst
         }
         NSArray *valid = [actions filteredArrayUsingPredicate:
             [NSPredicate predicateWithBlock:^BOOL(ACAction *a, NSDictionary *b) { return [a isValid]; }]];
-        if (!valid.count) {
+        // 原版增强模式：本插件动作列表可以为空（= 自动重跑原版面板里配置的动作）
+        BOOL bridgeMode = [ACOriginalBridge originalAvailable] && [ACOriginalBridge hasCapturedExecutor];
+        if (!valid.count && !bridgeMode) {
             [self setPhase:ACAutoStartPhaseFailed text:@"动作列表为空或坐标未设置，未自动执行"];
             return;
         }

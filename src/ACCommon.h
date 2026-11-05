@@ -68,6 +68,9 @@ static NSString * const kACNotifySettingsChanged = @"LBB5_设置变更通知";
 extern BOOL   gACDiagTouchReached;   // 定义于 Tweak.xm
 extern double gACDiagDeadline;
 
+// 原版引擎诊断 dump（定义于 ACOriginalBridge.m）
+extern NSMutableString *gACOriginalDiag;
+
 // ---------- 动作类型（与原版 __ustring 中的九个名称一一对应） ----------
 typedef NS_ENUM(NSInteger, ACActionType) {
     ACActionTypeTap        = 0,   // 点击

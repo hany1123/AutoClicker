@@ -45,17 +45,19 @@
 
 - (void)startWithActions:(NSArray<ACAction *> *)actions overallRepeat:(NSInteger)repeat {
     if (self.running) { ACLog(@"已有任务在执行，忽略重复启动"); return; }
+
+    // ---------- 原版增强模式：已捕获原版执行器实例时，点击全走原版 ----------
+    // actions 为空 = 直接重跑原版面板里配置的动作（自动启动的标准用法）
+    BOOL bridgeMode = [ACOriginalBridge originalAvailable] && [ACOriginalBridge hasCapturedExecutor];
     NSArray *executable = [actions filteredArrayUsingPredicate:
         [NSPredicate predicateWithBlock:^BOOL(ACAction *a, NSDictionary *b) { return [a isValid]; }]];
-    if (!executable.count) {
+    if (!executable.count && !bridgeMode) {
         self.hintText = @"没有可执行的动作";
         ACLog(@"动作列表为空或坐标未设置，拒绝启动");
         return;
     }
 
-    // ---------- 桥接模式：原版连点器同时注入时，点击全走原版引擎 ----------
-    // 原版的触摸注入在巨魔环境实证可用；我们的复刻引擎作为回退。
-    if ([ACOriginalBridge originalAvailable]) {
+    if (bridgeMode) {
         _stopRequested = NO;
         _round = 0;
         self.currentActions = executable;
@@ -69,13 +71,12 @@
                                                     error:&bridgeErr];
         if (rc == 0) {
             self.hintText = @"已交由原版引擎执行（点悬浮球或按音量键停止）";
-            ACLog(@"桥接成功：%lu 个动作交由原版引擎执行，整体次数 %ld",
+            ACLog(@"原版执行器已启动（本插件动作 %lu 个，整体 %ld 次）",
                   (unsigned long)executable.count, (long)repeat);
             [self monitorBridgeEngine];
             return;
         }
-        // 桥接失败 → 回退自带引擎
-        ACLog(@"桥接原版引擎失败(%@)，回退自带复刻引擎", bridgeErr);
+        ACLog(@"调用原版引擎失败(%@)，回退自带复刻引擎", bridgeErr);
         self.running = NO;
         [self postState];
     }

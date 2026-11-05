@@ -1,46 +1,168 @@
 //
-//  ACOriginalBridge.m —— 运行时桥接原版「老贝贝连点器 5.0」执行引擎
+//  ACOriginalBridge.m —— v2 Hook 版：在原版之上挂自动启动功能
 //
-//  原理：原版 dylib 同时注入同一进程时，其 ObjC 类（中文类名）已注册进运行时。
-//  我们通过 NSClassFromString + KVC + objc_msgSend 直接驱动它的执行器，
-//  点击注入 100% 走原版代码路径（在用户设备实证可用）。
-//
-//  原版属性类型（逆向 property attribute 确认）：
-//    类型/执行次数/每次动作等待时间/点击按下时长/长按按下时长/双击按下时长/
-//    双击间隔时长/滑动步数/滑动时间/等待时间 = 整数（毫秒，原版引擎内部
-//    就有「可取消等待毫秒:」方法，单位为毫秒）
-//    坐标X/坐标Y/滑动起点X/Y/滑动终点X/Y = double
-//    已设置坐标/已设置滑动坐标 = BOOL
+//  不再自己创建原版执行器（v1 失败教训），改为：
+//    1. swizzle 原版「整体任务执行器」的 开始执行动作列表:整体次数:
+//       → 用户手动执行一次时捕获原版真实实例 + dump 动作属性（诊断）
+//    2. swizzle 原版「悬浮面板」的 启动 → 捕获面板实例
+//    3. 自动执行 = 在原版真实实例上调用原版自己的执行方法
 //
 #import "ACOriginalBridge.h"
 #import "ACAction.h"
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
 #import <unistd.h>
 
-static NSString * const kACExecClassName  = @"整体任务执行器";
+static NSString * const kACExecClassName   = @"整体任务执行器";
 static NSString * const kACActionClassName = @"动作模型";
+static NSString * const kACPanelClassName  = @"悬浮面板";
 
-// 我们启动的原版执行器实例（桥接生命周期内持有）
-static id sACRunningExec = nil;
+// 原版真实实例（hook 捕获）
+static id sACRunningExec  = nil;
+static id sACOriginalPanel = nil;
+
+// 原版引擎诊断 dump（设置页可查看/复制）
+NSMutableString *gACOriginalDiag = nil;
+
+// 被替换的原版原始实现
+static void (*sOrigExecStart)(id, SEL, id, NSInteger) = NULL;
+static void (*sOrigPanelStart)(id, SEL) = NULL;
+
+#pragma mark - 诊断 dump
+
+// 把对象的所有属性 KVC 读出来拼进诊断串（识别类大数组截断）
+static void ACDumpObjectInto(id obj, NSMutableString *out, int depth) {
+    if (!obj || depth > 2) return;
+    [out appendFormat:@"—— [%@] %p ——\n", NSStringFromClass([obj class]), obj];
+    Class cls = [obj class];
+    unsigned int n = 0;
+    objc_property_t *props = class_copyPropertyList(cls, &n);
+    for (unsigned int i = 0; i < n; i++) {
+        NSString *name = @(property_getName(props[i]));
+        @try {
+            id v = [obj valueForKey:name];
+            NSString *desc;
+            if ([v isKindOfClass:[NSData class]]) {
+                desc = [NSString stringWithFormat:@"<NSData %lu字节>", (unsigned long)[(NSData *)v length]];
+            } else if ([v isKindOfClass:[NSArray class]] && [(NSArray *)v count] > 8) {
+                desc = [NSString stringWithFormat:@"<数组 %lu项> 首项: %@",
+                        (unsigned long)[(NSArray *)v count], [(NSArray *)v firstObject]];
+            } else {
+                desc = [NSString stringWithFormat:@"%@", v];
+            }
+            if ([desc length] > 300) desc = [[desc substringToIndex:300] stringByAppendingString:@"…"];
+            [out appendFormat:@"  %@ = %@\n", name, desc];
+        } @catch (NSException *e) { (void)e; }
+    }
+    free(props);
+}
+
+#pragma mark - Hook 实现
+
+// 挂钩：原版执行器 开始执行动作列表:整体次数:
+static void ACExecStartImp(id self, SEL _cmd, id actions, NSInteger times) {
+    sACRunningExec = self;   // ★ 捕获原版真正在用的执行器实例
+
+    // 诊断 dump（限制总长度，避免无限增长）
+    if (gACOriginalDiag.length < 12000) {
+        [gACOriginalDiag appendFormat:@"\n===== 原版开始执行 %@ =====\n", [NSDate date]];
+        [gACOriginalDiag appendFormat:@"整体次数 = %ld\n", (long)times];
+        ACDumpObjectInto(self, gACOriginalDiag, 0);
+        if ([actions isKindOfClass:[NSArray class]]) {
+            [gACOriginalDiag appendFormat:@"动作个数 = %lu\n", (unsigned long)[(NSArray *)actions count]];
+            NSInteger idx = 0;
+            for (id a in actions) {
+                [gACOriginalDiag appendFormat:@"\n[动作 %ld]\n", (long)(idx++)];
+                ACDumpObjectInto(a, gACOriginalDiag, 1);
+                if (idx >= 6) { [gACOriginalDiag appendFormat:@"（后续动作省略…）\n"]; break; }
+            }
+        } else {
+            [gACOriginalDiag appendFormat:@"动作参数类型异常: %@\n", NSStringFromClass([actions class])];
+        }
+    }
+    ACLog(@"已捕获原版执行器实例 %p（动作 %lu 个，整体 %ld 次）",
+          self, (unsigned long)([actions isKindOfClass:[NSArray class]] ? [(NSArray *)actions count] : 0), (long)times);
+
+    if (sOrigExecStart) sOrigExecStart(self, _cmd, actions, times);
+}
+
+// 挂钩：原版悬浮面板 启动
+static void ACPanelStartImp(id self, SEL _cmd) {
+    sACOriginalPanel = self;
+    ACLog(@"已捕获原版悬浮面板实例 %p", self);
+    if (gACOriginalDiag.length < 3000) {
+        [gACOriginalDiag appendFormat:@"\n===== 原版悬浮面板启动 %@ =====\n", [NSDate date]];
+        ACDumpObjectInto(self, gACOriginalDiag, 0);
+    }
+    // 尝试从面板拿执行器实例（属性名未知，试一批候选 key）
+    if (!sACRunningExec) {
+        for (NSString *key in @[@"执行器", @"任务执行器", @"整体执行器", @"整体任务执行器", @"执行管理器"]) {
+            @try {
+                id v = [self valueForKey:key];
+                if (v && [v isKindOfClass:NSClassFromString(kACExecClassName)]) {
+                    sACRunningExec = v;
+                    ACLog(@"从面板属性「%@」捕获到执行器实例", key);
+                    break;
+                }
+            } @catch (NSException *e) { (void)e; }
+        }
+    }
+    if (sOrigPanelStart) sOrigPanelStart(self, _cmd);
+}
+
+#pragma mark - 类方法
 
 @implementation ACOriginalBridge
 
-#pragma mark - 可用性
++ (void)installHooks {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        if (!gACOriginalDiag) gACOriginalDiag = [NSMutableString string];
 
-+ (BOOL)originalAvailable {
-    return NSClassFromString(kACExecClassName) != nil
-        && NSClassFromString(kACActionClassName) != nil;
+        Class execCls = NSClassFromString(kACExecClassName);
+        if (execCls) {
+            SEL startSel = NSSelectorFromString(@"开始执行动作列表:整体次数:");
+            Method m = class_getInstanceMethod(execCls, startSel);
+            if (m) {
+                sOrigExecStart = (void (*)(id, SEL, id, NSInteger))method_getImplementation(m);
+                method_setImplementation(m, (IMP)ACExecStartImp);
+                ACLog(@"✅ 已挂钩原版执行器「开始执行动作列表:整体次数:」");
+            } else {
+                ACLog(@"⚠️ 原版执行器缺少「开始执行动作列表:整体次数:」");
+            }
+        } else {
+            ACLog(@"⚠️ 未检测到原版连点器（整体任务执行器 类不存在）");
+        }
+
+        Class panelCls = NSClassFromString(kACPanelClassName);
+        if (panelCls) {
+            SEL startSel = NSSelectorFromString(@"启动");
+            Method m = class_getInstanceMethod(panelCls, startSel);
+            if (m) {
+                sOrigPanelStart = (void (*)(id, SEL))method_getImplementation(m);
+                method_setImplementation(m, (IMP)ACPanelStartImp);
+                ACLog(@"✅ 已挂钩原版悬浮面板「启动」");
+            }
+        }
+    });
 }
 
-#pragma mark - 动作模型转换（KVC 写入原版中文属性）
++ (BOOL)originalAvailable {
+    return NSClassFromString(kACExecClassName) != nil;
+}
 
-// 逐个 key 尝试设置，key 不存在/类型不符时静默跳过（不同版本属性可能有差异）
++ (BOOL)hasCapturedExecutor {
+    return sACRunningExec != nil;
+}
+
+// 逐 key 尝试 KVC 设置（key 不存在/类型不符静默跳过）
 static void ACSetIfPossible(id obj, NSString *key, id value) {
     if (!value) return;
     @try { [obj setValue:value forKey:key]; } @catch (NSException *e) { (void)e; }
 }
 
+// 我们的 ACAction → 原版「动作模型」（v1 转换逻辑保留，作备用路径）
 + (id)buildOriginalActionFrom:(ACAction *)a {
     Class actionCls = NSClassFromString(kACActionClassName);
     if (!actionCls) return nil;
@@ -54,15 +176,6 @@ static void ACSetIfPossible(id obj, NSString *key, id value) {
 
     switch (a.type) {
         case ACActionTypeTap: {
-            // 多点点击：原版用「坐标点列表」；单点用坐标X/Y
-            if (a.points.count > 1) {
-                NSMutableArray *pts = [NSMutableArray array];
-                for (NSValue *v in a.points) {
-                    CGPoint p = v.CGPointValue;
-                    [pts addObject:[NSString stringWithFormat:@"%.2f,%.2f", p.x, p.y]];
-                }
-                ACSetIfPossible(act, @"坐标点列表", pts);
-            }
             ACSetIfPossible(act, @"坐标X", @(a.x));
             ACSetIfPossible(act, @"坐标Y", @(a.y));
             ACSetIfPossible(act, @"已设置坐标", @(YES));
@@ -98,82 +211,71 @@ static void ACSetIfPossible(id obj, NSString *key, id value) {
             ACSetIfPossible(act, @"等待时间", @(MAX(0, a.waitMs)));
             break;
         }
-        default:
-            break;   // 识别类/录制类不在桥接范围（见 startWithActions 的过滤）
+        default: break;
     }
     return act;
 }
 
-#pragma mark - 启动 / 停止 / 状态
-
 + (NSInteger)startWithActions:(NSArray<ACAction *> *)actions
                  overallTimes:(NSInteger)times
                         error:(NSString **)err {
-    if (![self originalAvailable]) {
-        if (err) *err = @"原版连点器未同时注入";
-        return 1;
+    if (![self originalAvailable]) { if (err) *err = @"原版连点器未同时注入"; return 1; }
+    if (!sACRunningExec) {
+        if (err) *err = @"尚未捕获原版执行器（请先打开原版悬浮面板，手动执行一次任意任务）";
+        return 6;
     }
 
-    // 识别类（识图/识色/识字）和录制类动作依赖原版自己的模板数据/事件流，
-    // 桥接传不过去，先过滤；全被滤掉则明确报错而不是空跑
-    NSMutableArray *supported = [NSMutableArray array];
-    NSMutableArray *skipped   = [NSMutableArray array];
-    for (ACAction *a in actions) {
-        if (a.type == ACActionTypeTap || a.type == ACActionTypeDoubleTap ||
-            a.type == ACActionTypeLongPress || a.type == ACActionTypeSwipe ||
-            a.type == ACActionTypeWait) {
-            [supported addObject:a];
-        } else {
-            [skipped addObject:a];
-        }
-    }
-    if (skipped.count) {
-        ACLog(@"桥接模式跳过 %lu 个识别/录制类动作（这些只能用自带引擎，而自带引擎当前不可点）",
-              (unsigned long)skipped.count);
-    }
-    if (!supported.count) {
-        if (err) *err = @"动作列表里没有可桥接的动作（只支持点击/双击/长按/滑动/等待）";
-        return 2;
-    }
-
-    // 转换成原版动作模型
-    NSMutableArray *origActions = [NSMutableArray array];
-    for (ACAction *a in supported) {
-        id oa = [self buildOriginalActionFrom:a];
-        if (oa) [origActions addObject:oa];
-    }
-    if (!origActions.count) {
-        if (err) *err = @"原版动作模型构造失败";
-        return 3;
-    }
-
-    // 原版执行器可能涉及 UI 状态，统一切主线程再启动
     __block NSInteger result = 0;
     __block NSString *errText = nil;
     void (^startBlock)(void) = ^{
-        if (sACRunningExec) {   // 已有一个桥接任务在跑，先停掉
-            [self stopExecution];
-        }
         @try {
-            Class execCls = NSClassFromString(kACExecClassName);
-            id exec = [[execCls alloc] init];
-            if (!exec) { errText = @"原版执行器创建失败"; result = 4; return; }
+            // 决定交给原版的动作列表：
+            //   1) 传入了我们的动作 → 转成原版「动作模型」
+            //   2) 没传 → 直接用原版执行器里的「当前动作列表」（= 重跑原版当前配置）
+            NSMutableArray *converted = [NSMutableArray array];
+            for (ACAction *a in actions) {
+                if (a.type == ACActionTypeTap || a.type == ACActionTypeDoubleTap ||
+                    a.type == ACActionTypeLongPress || a.type == ACActionTypeSwipe ||
+                    a.type == ACActionTypeWait) {
+                    id oa = [self buildOriginalActionFrom:a];
+                    if (oa) [converted addObject:oa];
+                }
+            }
 
-            // 预设当前动作列表（原版执行器 UI 状态同步用）
-            @try { [exec setValue:origActions forKey:@"当前动作列表"]; } @catch (NSException *e) { (void)e; }
+            NSArray *finalActions = nil;
+            NSString *source = @"";
+            if (converted.count) {
+                finalActions = converted;
+                source = @"本插件动作";
+            } else {
+                @try {
+                    NSArray *origList = [sACRunningExec valueForKey:@"当前动作列表"];
+                    if ([origList isKindOfClass:[NSArray class]] && origList.count) {
+                        finalActions = origList;
+                        source = @"原版当前配置";
+                    }
+                } @catch (NSException *e) { (void)e; }
+            }
 
+            if (!finalActions.count) {
+                errText = @"没有可执行的动作（先在原版面板配置动作，或在本插件添加动作）";
+                result = 2;
+                return;
+            }
+
+            ACLog(@"自动执行：把【%@】（%lu 个动作）交给原版执行器 %p，整体 %ld 次",
+                  source, (unsigned long)finalActions.count, sACRunningExec, (long)times);
+
+            // ★ 在原版真实实例上调用原版自己的执行方法 = 等价于手按播放
             void (*msgStart)(id, SEL, id, NSInteger) =
                 (void (*)(id, SEL, id, NSInteger))objc_msgSend;
-            msgStart(exec,
+            msgStart(sACRunningExec,
                      NSSelectorFromString(@"开始执行动作列表:整体次数:"),
-                     origActions,
-                     times);   // 0 = 无限循环（与原版语义一致）
-
-            sACRunningExec = exec;
+                     finalActions,
+                     times);
             result = 0;
         } @catch (NSException *e) {
-            errText = [NSString stringWithFormat:@"原版执行异常: %@", e.reason ?: e.name];
-            sACRunningExec = nil;
+            errText = [NSString stringWithFormat:@"调用原版执行异常: %@（%@）", e.name, e.reason];
             result = 5;
         }
     };
@@ -186,7 +288,6 @@ static void ACSetIfPossible(id obj, NSString *key, id value) {
 
 + (void)stopExecution {
     id exec = sACRunningExec;
-    sACRunningExec = nil;
     if (!exec) return;
     void (^stopBlock)(void) = ^{
         @try {
@@ -207,6 +308,13 @@ static void ACSetIfPossible(id obj, NSString *key, id value) {
     } @catch (NSException *e) {
         return NO;
     }
+}
+
++ (NSString *)diagnosticText {
+    if (!gACOriginalDiag.length) {
+        return @"（暂无诊断数据）\n\n步骤：1. 确认原版连点器也已注入；\n2. 打开原版的悬浮面板；\n3. 在原版里配置动作并手动执行一次；\n4. 回到这里查看。";
+    }
+    return [gACOriginalDiag copy];
 }
 
 @end
