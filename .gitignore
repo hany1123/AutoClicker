@@ -1,0 +1,10 @@
+# Theos 构建产物
+.theos/
+packages/
+build/
+*.deb
+*.dylib
+
+# 系统杂项
+.DS_Store
+Thumbs.db

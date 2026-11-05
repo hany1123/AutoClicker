@@ -1,0 +1,355 @@
+//
+//  ACFloatingPanel.m
+//
+#import "ACFloatingPanel.h"
+#import "ACConfig.h"
+#import "ACTaskRunner.h"
+#import "ACAutoStart.h"
+#import "ACRecognition.h"
+#import "ACRecorder.h"
+#import "HIDTouch.h"
+#import "ACSettingsPanel.h"
+
+#pragma mark - 事件透传窗口（只让悬浮球/菜单自己接收触摸）
+
+@interface ACPassthroughWindow : UIWindow
+@end
+@implementation ACPassthroughWindow
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    return (hit == self) ? nil : hit;
+}
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event { return YES; }
+@end
+
+@interface ACFloatingPanel () <UIGestureRecognizerDelegate> {
+    ACPassthroughWindow *_window;
+    UIButton   *_ball;
+    UIView     *_menu;
+    UILabel    *_status;
+    UIView     *_trailLayer;
+    NSMutableArray<UIView *> *_highlights;
+    CGPoint    _ballCenterBeforeDrag;
+    BOOL       _menuShown;
+    BOOL       _tempHidden;
+}
+@property (nonatomic, strong) NSTimer *trailCleanupTimer;
+@end
+
+@implementation ACFloatingPanel
+
++ (instancetype)shared {
+    static ACFloatingPanel *s = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [[ACFloatingPanel alloc] init]; });
+    return s;
+}
+
+- (instancetype)init {
+    if (self = [super init]) {
+        _highlights = [NSMutableArray array];
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        [nc addObserver:self selector:@selector(updateState) name:kACNotifyRunnerState object:nil];
+        [nc addObserver:self selector:@selector(updateState) name:kACNotifyAutoStartState object:nil];
+        [nc addObserver:self selector:@selector(settingsChanged:) name:kACNotifySettingsChanged object:nil];
+    }
+    return self;
+}
+
+- (void)show {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_window) { [self applyStyle]; [self updateState]; return; }
+        CGRect bounds = [UIScreen mainScreen].bounds;
+        self->_window = [[ACPassthroughWindow alloc] initWithFrame:bounds];
+        self->_window.windowLevel = UIWindowLevelAlert + 100;
+        self->_window.backgroundColor = [UIColor clearColor];
+        self->_window.hidden = NO;
+        self->_window.userInteractionEnabled = YES;
+        if (@available(iOS 13.0, *)) {
+            for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+                if ([scene isKindOfClass:[UIWindowScene class]]) {
+                    self->_window.windowScene = (UIWindowScene *)scene;
+                    break;
+                }
+            }
+        }
+        self->_window.rootViewController = [[UIViewController alloc] init];
+        self->_window.rootViewController.view.backgroundColor = [UIColor clearColor];
+
+        self->_trailLayer = [[UIView alloc] initWithFrame:bounds];
+        self->_trailLayer.backgroundColor = [UIColor clearColor];
+        self->_trailLayer.userInteractionEnabled = NO;
+        [self->_window addSubview:self->_trailLayer];
+
+        self->_ball = [UIButton buttonWithType:UIButtonTypeCustom];
+        self->_ball.frame = CGRectMake(bounds.size.width - 62, bounds.size.height * 0.35, 48, 48);
+        [self->_ball setTitle:@"▶" forState:UIControlStateNormal];
+        [self->_ball.titleLabel setFont:[UIFont boldSystemFontOfSize:17]];
+        [self->_ball addTarget:self action:@selector(ballTapped:) forControlEvents:UIControlEventTouchUpInside];
+        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(ballPanned:)];
+        [self->_ball addGestureRecognizer:pan];
+        [self->_window addSubview:self->_ball];
+
+        self->_status = [[UILabel alloc] initWithFrame:CGRectMake(0, 90, bounds.size.width, 30)];
+        self->_status.textAlignment = NSTextAlignmentCenter;
+        self->_status.font = [UIFont systemFontOfSize:13];
+        self->_status.textColor = [UIColor whiteColor];
+        self->_status.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.55];
+        self->_status.layer.cornerRadius = 8;
+        self->_status.clipsToBounds = YES;
+        self->_status.hidden = YES;
+        [self->_window addSubview:self->_status];
+
+        [self buildMenu];
+        [self applyStyle];
+
+        // 截图前后临时隐藏，避免悬浮球被识别进去
+        __weak typeof(self) weak = self;
+        [ACRecognition shared].beforeCapture = ^{ [weak setTemporaryHidden:YES]; };
+        [ACRecognition shared].afterCapture  = ^{ [weak setTemporaryHidden:NO]; };
+        [ACRecorder shared].excludeWindow = self->_window;
+
+        [HIDTouch shared].onTouch = ^(ACTouchPhase phase, CGPoint point, NSUInteger tid) {
+            [weak drawTrailAt:point phase:phase];
+        };
+        [ACTaskRunner shared].onStateChanged = ^(BOOL running) { [weak updateState]; };
+        [ACTaskRunner shared].onHighlight = ^(NSArray<NSValue *> *rects) { [weak drawHighlights:rects]; };
+
+        ACLog(@"悬浮面板已挂载");
+        [self updateState];
+    });
+}
+
+- (void)hide {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self->_window.hidden = YES;
+        self->_window = nil;
+    });
+}
+
+- (void)setTemporaryHidden:(BOOL)hidden {
+    _tempHidden = hidden;
+    void (^apply)(void) = ^{ self->_window.alpha = hidden ? 0 : 1; };
+    if ([NSThread isMainThread]) apply();
+    else dispatch_sync(dispatch_get_main_queue(), apply);
+}
+
+#pragma mark - 样式
+
+- (void)applyStyle {
+    ACConfig *c = [ACConfig shared];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self->_ball.hidden = !c.floatMode;
+        self->_ball.layer.cornerRadius = (c.floatShape == 1) ? 24 : 8;
+        self->_ball.backgroundColor = [[UIColor colorWithRed:0.13 green:0.42 blue:0.85 alpha:0.92] copy];
+        [self->_ball setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        if (c.customIcon) {
+            NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+            NSString *custom = [[NSUserDefaults standardUserDefaults] stringForKey:kACKeyCustomIconPath];
+            NSString *path = custom.length ? custom
+                    : [docs stringByAppendingPathComponent:@"LBB5_CustomFloatingIcon.png"];
+            UIImage *img = [UIImage imageWithContentsOfFile:path];
+            if (img) {
+                [self->_ball setTitle:@"" forState:UIControlStateNormal];
+                [self->_ball setImage:img forState:UIControlStateNormal];
+                self->_ball.imageView.contentMode = UIViewContentModeScaleAspectFill;
+            }
+        } else {
+            [self->_ball setImage:nil forState:UIControlStateNormal];
+            [self->_ball setTitle:@"▶" forState:UIControlStateNormal];
+        }
+        self->_trailLayer.hidden = !c.touchTrail;
+    });
+}
+
+- (void)settingsChanged:(NSNotification *)n { [self applyStyle]; [self updateState]; }
+
+#pragma mark - 菜单
+
+- (void)buildMenu {
+    CGFloat w = 196, h = 310;
+    CGRect bounds = [UIScreen mainScreen].bounds;
+    _menu = [[UIView alloc] initWithFrame:CGRectMake(bounds.size.width - w - 12,
+                                                     bounds.size.height * 0.35 + 56, w, h)];
+    _menu.backgroundColor = [[UIColor colorWithWhite:0.98 alpha:0.96] colorWithAlphaComponent:0.96];
+    _menu.layer.cornerRadius = 14;
+    _menu.layer.shadowColor = [UIColor blackColor].CGColor;
+    _menu.layer.shadowOpacity = 0.18;
+    _menu.layer.shadowRadius = 12;
+    _menu.hidden = YES;
+    [_window addSubview:_menu];
+
+    NSArray *titles = @[@"▶  开始 / 停止执行", @"⚡ 立即自动执行", @"✕  取消自动执行",
+                        @"⚙  设置", @"📂 脚本管理", @"🙈 隐藏悬浮球"];
+    for (NSInteger i = 0; i < (NSInteger)titles.count; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        b.frame = CGRectMake(12, 12 + i * 44, w - 24, 38);
+        [b setTitle:titles[i] forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:14];
+        b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+        b.titleEdgeInsets = UIEdgeInsetsMake(0, 8, 0, 0);
+        b.backgroundColor = [UIColor whiteColor];
+        b.layer.cornerRadius = 8;
+        b.tag = 100 + i;
+        [b addTarget:self action:@selector(menuAction:) forControlEvents:UIControlEventTouchUpInside];
+        [_menu addSubview:b];
+    }
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(12, 12 + 6*44 + 2, w - 24, 20)];
+    tip.text = @"音量键 = 随时急停";
+    tip.font = [UIFont systemFontOfSize:11];
+    tip.textColor = [UIColor grayColor];
+    [_menu addSubview:tip];
+}
+
+- (void)ballTapped:(UIButton *)b { [self toggleMenu]; }
+
+- (void)toggleMenu {
+    _menuShown = !_menuShown;
+    _menu.hidden = !_menuShown;
+    if (_menuShown) [self updateState];
+}
+
+- (void)menuAction:(UIButton *)b {
+    _menuShown = NO;
+    _menu.hidden = YES;
+    switch (b.tag) {
+        case 100: {
+            ACConfig *c = [ACConfig shared];
+            [[ACTaskRunner shared] toggleWithActions:c.actions overallRepeat:c.overallRepeat];
+            break;
+        }
+        case 101: [[ACAutoStart shared] triggerNow]; break;
+        case 102: [[ACAutoStart shared] cancelPending]; break;
+        case 103: [self openSettings]; break;
+        case 104: [self openScriptManager]; break;
+        case 105: [ACConfig shared].floatMode = NO; [self applyStyle]; break;
+    }
+}
+
+- (void)openSettings {
+    [[ACSettingsPanel shared] showInWindow:_window];
+}
+
+- (void)openScriptManager {
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"脚本管理"
+        message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    ACConfig *c = [ACConfig shared];
+    for (NSString *name in [c scriptNames]) {
+        [ac addAction:[UIAlertAction actionWithTitle:[@"加载  " stringByAppendingString:name]
+            style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                NSArray *list = [c loadScript:name error:nil];
+                if (list) {
+                    c.actions = [list mutableCopy];
+                    [c saveCurrentIfNeeded];
+                    ACLog(@"已加载脚本 %@（%lu 个动作）", name, (unsigned long)list.count);
+                }
+                [self updateState];
+            }]];
+    }
+    [ac addAction:[UIAlertAction actionWithTitle:@"保存当前配置为脚本" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *a) { [self askScriptName]; }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    UIViewController *vc = _window.rootViewController;
+    ac.popoverPresentationController.sourceView = _ball;
+    [vc presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)askScriptName {
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"保存配置"
+        message:@"输入脚本名称" preferredStyle:UIAlertControllerStyleAlert];
+    [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = @"例如：每日签到"; }];
+    [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSString *name = ac.textFields.firstObject.text;
+        NSError *err = nil;
+        BOOL ok = [[ACConfig shared] saveScript:name actions:[ACConfig shared].actions error:&err];
+        if (ok) ACLog(@"配置保存成功：%@", name);
+        else ACLog(@"保存失败：%@", err.localizedDescription);
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [_window.rootViewController presentViewController:ac animated:YES completion:nil];
+}
+
+#pragma mark - 拖动 / 边缘吸附
+
+- (void)ballPanned:(UIPanGestureRecognizer *)g {
+    static CGPoint start;
+    if (g.state == UIGestureRecognizerStateBegan) { start = _ball.center; return; }
+    CGPoint t = [g translationInView:_window];
+    _ball.center = CGPointMake(start.x + t.x, start.y + t.y);
+    if (g.state == UIGestureRecognizerStateEnded) {
+        CGRect b = [UIScreen mainScreen].bounds;
+        CGFloat x = _ball.center.x < b.size.width/2 ? 30 : b.size.width - 30;
+        CGFloat y = MIN(MAX(_ball.center.y, 60), b.size.height - 60);
+        [UIView animateWithDuration:0.25 animations:^{
+            self->_ball.center = CGPointMake(x, y);
+        }];
+        _menu.frame = CGRectMake(MAX(8, x - 100), MIN(b.size.height - 290, y + 32),
+                                 _menu.frame.size.width, _menu.frame.size.height);
+    }
+}
+
+#pragma mark - 状态 / 轨迹 / 命中框
+
+- (void)updateState {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ACTaskRunner *runner = [ACTaskRunner shared];
+        ACAutoStart *as = [ACAutoStart shared];
+        NSString *text = nil;
+        if (runner.running) {
+            text = [NSString stringWithFormat:@"正在执行  第 %ld 轮  按音量键停止", (long)runner.currentRound];
+        } else if (as.phase == ACAutoStartPhaseCountdown || as.phase == ACAutoStartPhaseWaitingUI ||
+                   as.phase == ACAutoStartPhaseFailed || as.phase == ACAutoStartPhaseStarted) {
+            text = as.statusText;
+        }
+        self->_status.text = text;
+        self->_status.hidden = (text.length == 0);
+        [self->_ball setTitle:runner.running ? @"■" : @"▶" forState:UIControlStateNormal];
+        if (self->_menuShown) {
+            UIButton *b = [self->_menu viewWithTag:100];
+            [b setTitle:runner.running ? @"■  停止执行" : @"▶  开始执行" forState:UIControlStateNormal];
+        }
+    });
+}
+
+- (void)drawTrailAt:(CGPoint)point phase:(ACTouchPhase)phase {
+    ACConfig *c = [ACConfig shared];
+    if (!c.touchTrail || phase == ACTouchPhaseEnded) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 30, 30)];
+        dot.center = point;
+        dot.backgroundColor = [UIColor clearColor];
+        if (c.touchRing) {
+            dot.layer.borderColor = [UIColor systemRedColor].CGColor;
+            dot.layer.borderWidth = 2;
+            dot.layer.cornerRadius = 15;
+        }
+        if (c.touchText.length) {
+            UILabel *lb = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 30, 30)];
+            lb.text = c.touchText;
+            lb.textAlignment = NSTextAlignmentCenter;
+            lb.font = [UIFont systemFontOfSize:16];
+            [dot addSubview:lb];
+        }
+        [self->_trailLayer addSubview:dot];
+        [UIView animateWithDuration:0.6 animations:^{ dot.alpha = 0; dot.transform = CGAffineTransformMakeScale(1.6, 1.6); }
+            completion:^(BOOL f) { [dot removeFromSuperview]; }];
+    });
+}
+
+- (void)drawHighlights:(NSArray<NSValue *> *)rects {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        for (UIView *v in self->_highlights) [v removeFromSuperview];
+        [self->_highlights removeAllObjects];
+        for (NSValue *v in rects) {
+            CGRect r = v.CGRectValue;
+            UIView *box = [[UIView alloc] initWithFrame:r];
+            box.backgroundColor = [UIColor clearColor];
+            box.layer.borderColor = [UIColor systemGreenColor].CGColor;
+            box.layer.borderWidth = 2;
+            [self->_trailLayer addSubview:box];
+            [self->_highlights addObject:box];
+        }
+    });
+}
+
+@end

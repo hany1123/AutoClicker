@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Filter</key>
+	<dict>
+		<!--
+		  改成你要自动点击的目标 App 的 Bundle ID，可以写多个。
+		  例：<string>com.tencent.xin</string>、<string>com.example.game</string>
+		  注意：不要填 com.apple.springboard，除非确实要在桌面注入。
+		  若使用 ElleKit / rootless，过滤规则同样适用，只是安装路径不同。
+		-->
+		<key>Bundles</key>
+		<array>
+			<string>com.example.target</string>
+		</array>
+	</dict>
+</dict>
+</plist>

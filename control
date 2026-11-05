@@ -1,0 +1,9 @@
+Package: cn.lbb5.autoclicker
+Name: 连点器5.0复刻版（随启动自动执行）
+Version: 5.0.1
+Architecture: iphoneos-arm64
+Description: 复刻老贝贝连点器5.0的九类动作、脚本管理、悬浮球与辅助功能，并新增随软件启动自动执行点击。
+Maintainer: hany
+Author: hany
+Section: Tweaks
+Depends: firmware (>= 13.0), mobilesubstrate (>= 0.9.5000)

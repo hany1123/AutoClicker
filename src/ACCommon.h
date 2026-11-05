@@ -1,0 +1,151 @@
+//
+//  ACCommon.h
+//  LBB5AutoClicker —— 复刻「老贝贝连点器 5.0」+ 随软件启动自动执行
+//
+//  原版 dylib 逆向要点（arm64 Mach-O, iOS 13.0+, SDK 16.0）：
+//    LC_ID_DYLIB      : /usr/local/lib/常青.dylib
+//    静态链接         : OpenCV（图像模板匹配）
+//    动态依赖         : Vision / AVFoundation / IOKit / UIKit / QuartzCore
+//    触摸注入         : IOHIDEventCreateDigitizerEvent
+//                       IOHIDEventCreateDigitizerFingerEvent
+//                       IOHIDEventAppendEvent / SetFloatValue / SetIntegerValue
+//                       IOHIDEventSetSenderID
+//                       IOHIDEventSystemClientCreate / DispatchEvent
+//                       BackBoardServices!BKSHIDEventSetDigitizerInfo
+//    配置前缀         : LBB5_
+//
+
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+
+#ifndef ACCommon_h
+#define ACCommon_h
+
+#define ACLog(fmt, ...) NSLog((@"[LBB5] " fmt), ##__VA_ARGS__)
+
+// ---------- 原版已有的配置键（保持兼容，可直接读原版偏好） ----------
+static NSString * const kACKeyAntiCapture        = @"LBB5_防录屏防截屏开关";
+static NSString * const kACKeyAdSpeed            = @"LBB5_广告加速";
+static NSString * const kACKeyBlockJump          = @"LBB5_拦截浏览器跳转";
+static NSString * const kACKeyAutoClosePopup     = @"LBB5_自动关闭系统弹出";
+static NSString * const kACKeyFloatMode          = @"LBB5_悬浮球模式";
+static NSString * const kACKeyFloatShape         = @"LBB5_悬浮球形状";      // 0=方形 1=圆形
+static NSString * const kACKeyFloatEdge          = @"LBB5_悬浮球边缘收纳";
+static NSString * const kACKeyTouchTrail         = @"LBB5_触摸轨迹显示开关";
+static NSString * const kACKeyTouchRing          = @"LBB5_触摸轨迹圆环显示开关";
+static NSString * const kACKeyTouchText          = @"LBB5_触摸轨迹文本";
+static NSString * const kACKeyCustomIcon         = @"LBB5_悬浮球自定义图标启用";
+static NSString * const kACKeyAutoSave           = @"LBB5_自动保存";
+static NSString * const kACKeyOverallRepeat     = @"LBB5_整体执行次数";      // 0 = 无限循环
+static NSString * const kACKeyTimedStart        = @"LBB5_定时启动时间";      // 当天的秒数，-1 = 关闭
+static NSString * const kACKeyTimedStop         = @"LBB5_定时停止时间";
+static NSString * const kACKeyCustomIconPath    = @"LBB5_自定义悬浮图标路径";
+
+// ---------- 本次新增：随软件启动自动执行 ----------
+static NSString * const kACKeyAutoStartEnabled   = @"LBB5_随启动自动执行";        // BOOL 总开关
+static NSString * const kACKeyAutoStartScript    = @"LBB5_随启动脚本名";          // 空 = 用当前内存中的动作列表
+static NSString * const kACKeyAutoStartDelay     = @"LBB5_随启动延迟秒";          // 启动后等待多少秒再开跑
+static NSString * const kACKeyAutoStartRepeat    = @"LBB5_随启动整体次数";        // 0 = 无限
+static NSString * const kACKeyAutoStartReentry   = @"LBB5_随启动每次回前台";      // 每次进入前台都跑一遍
+static NSString * const kACKeyAutoStartBundle    = @"LBB5_随启动目标Bundle";      // 空 = 当前被注入的 App
+static NSString * const kACKeyAutoStartMinGap    = @"LBB5_随启动最小间隔秒";      // 防重复触发
+static NSString * const kACKeyAutoStartCountdown = @"LBB5_随启动倒计时提示";      // 悬浮球上显示 N 秒
+static NSString * const kACKeyAutoStartOnlyOnce  = @"LBB5_随启动仅一次";          // 每个进程生命周期只跑一次
+static NSString * const kACKeyVolumeStop         = @"LBB5_音量键急停";
+
+// ---------- 通知 ----------
+static NSString * const kACNotifyRunnerState     = @"LBB5_整体任务执行状态变更通知";
+static NSString * const kACNotifyRecordFinish    = @"LBB5_点击录制管理器回放结束通知";
+static NSString * const kACNotifyAutoStartState  = @"LBB5_随启动自动执行状态变更通知";
+static NSString * const kACNotifySettingsChanged = @"LBB5_设置变更通知";
+
+// ---------- 动作类型（与原版 __ustring 中的九个名称一一对应） ----------
+typedef NS_ENUM(NSInteger, ACActionType) {
+    ACActionTypeTap        = 0,   // 点击
+    ACActionTypeDoubleTap  = 1,   // 双击
+    ACActionTypeLongPress  = 2,   // 长按
+    ACActionTypeSwipe      = 3,   // 滑动
+    ACActionTypeFindImage  = 4,   // 识图
+    ACActionTypeFindColor  = 5,   // 识色
+    ACActionTypeFindText   = 6,   // 识字
+    ACActionTypeWait       = 7,   // 等待
+    ACActionTypeRecord     = 8,   // 录制回放
+};
+
+static inline NSString * ACActionTypeName(ACActionType t) {
+    switch (t) {
+        case ACActionTypeTap:       return @"点击";
+        case ACActionTypeDoubleTap: return @"双击";
+        case ACActionTypeLongPress: return @"长按";
+        case ACActionTypeSwipe:     return @"滑动";
+        case ACActionTypeFindImage: return @"识图";
+        case ACActionTypeFindColor: return @"识色";
+        case ACActionTypeFindText:  return @"识字";
+        case ACActionTypeWait:      return @"等待";
+        case ACActionTypeRecord:    return @"录制";
+    }
+    return @"未知";
+}
+
+static inline ACActionType ACActionTypeFromName(NSString *n) {
+    if ([n isEqualToString:@"点击"]) return ACActionTypeTap;
+    if ([n isEqualToString:@"双击"]) return ACActionTypeDoubleTap;
+    if ([n isEqualToString:@"长按"]) return ACActionTypeLongPress;
+    if ([n isEqualToString:@"滑动"]) return ACActionTypeSwipe;
+    if ([n isEqualToString:@"识图"]) return ACActionTypeFindImage;
+    if ([n isEqualToString:@"识色"]) return ACActionTypeFindColor;
+    if ([n isEqualToString:@"识字"]) return ACActionTypeFindText;
+    if ([n isEqualToString:@"等待"]) return ACActionTypeWait;
+    if ([n isEqualToString:@"录制"]) return ACActionTypeRecord;
+    // 兼容英文/数字写法
+    if ([n isEqualToString:@"tap"])   return ACActionTypeTap;
+    if ([n isEqualToString:@"swipe"]) return ACActionTypeSwipe;
+    if ([n isEqualToString:@"wait"])  return ACActionTypeWait;
+    return ACActionTypeTap;
+}
+
+// 从字典里取数字，兼容中英文 key
+static inline double ACNum(NSDictionary *d, NSString *cnKey, NSString *enKey, double def) {
+    id v = d[cnKey] ?: d[enKey];
+    if ([v isKindOfClass:[NSNumber class]]) return [v doubleValue];
+    if ([v isKindOfClass:[NSString class]]) return [(NSString *)v doubleValue];
+    return def;
+}
+static inline NSString * ACStr(NSDictionary *d, NSString *cnKey, NSString *enKey, NSString *def) {
+    id v = d[cnKey] ?: d[enKey];
+    return [v isKindOfClass:[NSString class]] ? v : def;
+}
+static inline NSArray * ACArr(NSDictionary *d, NSString *cnKey, NSString *enKey) {
+    id v = d[cnKey] ?: d[enKey];
+    return [v isKindOfClass:[NSArray class]] ? v : @[];
+}
+static inline BOOL ACBool(NSDictionary *d, NSString *cnKey, NSString *enKey, BOOL def) {
+    id v = d[cnKey] ?: d[enKey];
+    if ([v isKindOfClass:[NSNumber class]]) return [v boolValue];
+    if ([v isKindOfClass:[NSString class]]) return [(NSString *)v boolValue];
+    return def;
+}
+
+static inline CGPoint ACPointFrom(id obj) {
+    if ([obj isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *d = obj;
+        return CGPointMake(ACNum(d, @"x", @"X", 0), ACNum(d, @"y", @"Y", 0));
+    }
+    if ([obj isKindOfClass:[NSString class]]) return CGPointFromString((NSString *)obj);
+    if ([obj isKindOfClass:[NSValue class]]) return [(NSValue *)obj CGPointValue];
+    return CGPointZero;
+}
+static inline NSDictionary * ACDictFromPoint(CGPoint p) {
+    return @{@"x": @(p.x), @"y": @(p.y)};
+}
+static inline CGRect  ACRectFrom(id obj) {
+    if ([obj isKindOfClass:[NSString class]]) return CGRectFromString((NSString *)obj);
+    if ([obj isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *d = obj;
+        return CGRectMake(ACNum(d, @"x", @"X", 0), ACNum(d, @"y", @"Y", 0),
+                          ACNum(d, @"w", @"width", 0), ACNum(d, @"h", @"height", 0));
+    }
+    return CGRectZero;
+}
+
+#endif /* ACCommon_h */

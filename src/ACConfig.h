@@ -1,0 +1,67 @@
+//
+//  ACConfig.h —— 配置中心：偏好 / 脚本文件 / 自动保存 / 自动启动参数
+//
+#import "ACCommon.h"
+#import "ACAction.h"
+
+@interface ACConfig : NSObject
+
++ (instancetype)shared;
+
+@property (nonatomic, strong) NSMutableArray<ACAction *> *actions;   // 当前动作列表
+@property (nonatomic, assign) NSInteger overallRepeat;                // 0 = 无限循环
+
+// ---------- 新增：随软件启动自动执行 ----------
+@property (nonatomic, assign) BOOL   autoStartEnabled;
+@property (nonatomic, copy)   NSString *autoStartScriptName;          // 为空 = 用当前动作列表
+@property (nonatomic, assign) double autoStartDelay;
+@property (nonatomic, assign) NSInteger autoStartOverallRepeat;       // -1 = 用全局次数；0 = 无限
+@property (nonatomic, assign) BOOL   autoStartOnEveryForeground;
+@property (nonatomic, assign) BOOL   autoStartOnlyOnce;
+@property (nonatomic, copy)   NSString *autoStartBundleFilter;
+@property (nonatomic, assign) double autoStartMinGap;
+@property (nonatomic, assign) BOOL   autoStartCountdown;
+@property (nonatomic, assign) BOOL   volumeKeyStop;
+
+// ---------- 原版设置项 ----------
+@property (nonatomic, assign) BOOL   antiCapture;
+@property (nonatomic, assign) BOOL   adSpeed;
+@property (nonatomic, assign) BOOL   blockJump;
+@property (nonatomic, assign) BOOL   autoClosePopup;
+@property (nonatomic, assign) BOOL   floatMode;
+@property (nonatomic, assign) NSInteger floatShape;
+@property (nonatomic, assign) BOOL   floatEdge;
+@property (nonatomic, assign) BOOL   touchTrail;
+@property (nonatomic, assign) BOOL   touchRing;
+@property (nonatomic, copy)   NSString *touchText;
+@property (nonatomic, assign) BOOL   customIcon;
+@property (nonatomic, assign) BOOL   autoSave;
+@property (nonatomic, assign) NSInteger timedStartSec;   // -1 关闭
+@property (nonatomic, assign) NSInteger timedStopSec;
+
+// 底层读写
+- (BOOL)boolFor:(NSString *)key def:(BOOL)def;
+- (void)setBool:(BOOL)v for:(NSString *)key;
+- (NSInteger)intFor:(NSString *)key def:(NSInteger)def;
+- (void)setInt:(NSInteger)v for:(NSString *)key;
+- (double)doubleFor:(NSString *)key def:(double)def;
+- (void)setDouble:(double)v for:(NSString *)key;
+- (NSString *)stringFor:(NSString *)key def:(NSString *)def;
+- (void)setString:(NSString *)v for:(NSString *)key;
+
+// 脚本文件（对外可分享的 JSON）
+- (NSString *)scriptsDirectory;
+- (NSArray<NSString *> *)scriptNames;
+- (BOOL)saveScript:(NSString *)name actions:(NSArray<ACAction *> *)actions error:(NSError **)error;
+- (NSArray<ACAction *> *)loadScript:(NSString *)name error:(NSError **)error;
+- (NSDictionary *)loadScriptRaw:(NSString *)name error:(NSError **)error;
+- (BOOL)deleteScript:(NSString *)name;
+- (BOOL)renameScript:(NSString *)from to:(NSString *)to;
+- (NSString *)pathForScript:(NSString *)name;
+
+// 自动保存 / 恢复当前配置（下次打开恢复）
+- (void)saveCurrentIfNeeded;
+- (void)restoreCurrentIfNeeded;
+- (void)reloadAllSettings;
+
+@end
