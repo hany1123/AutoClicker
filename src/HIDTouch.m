@@ -131,6 +131,12 @@ static const uint64_t kACSenderID = 0xdefacedbeeffece5ULL;
 }
 
 - (void)resolveSymbols {
+    // 顺序修复：原版通过 LC_LOAD_DYLIB 直接链接 IOKit（dyld 加载时就有符号）；
+    // 我们必须先 dlopen IOKit 再 dlsym——否则宿主进程没加载过 IOKit 时全部 NULL，
+    // 注入会静默失败（这正是之前"诊断正常却没反应"的一大嫌疑）。
+    dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
+    void *bks = dlopen("/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", RTLD_LAZY);
+
     _createDigitizer = (ACCreateDigitizerFn)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerEvent");
     _createFinger    = (ACCreateFingerFn)dlsym(RTLD_DEFAULT, "IOHIDEventCreateDigitizerFingerEvent");
     _appendEvent     = (ACAppendEventFn)dlsym(RTLD_DEFAULT, "IOHIDEventAppendEvent");
@@ -139,8 +145,9 @@ static const uint64_t kACSenderID = 0xdefacedbeeffece5ULL;
     _setSender       = (ACSetSenderFn)dlsym(RTLD_DEFAULT, "IOHIDEventSetSenderID");
     _clientCreate    = (ACClientCreateFn)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientCreate");
     _dispatch        = (ACDispatchFn)dlsym(RTLD_DEFAULT, "IOHIDEventSystemClientDispatchEvent");
+    if (!_dispatch && bks) _dispatch = (ACDispatchFn)dlsym(bks, "IOHIDEventSystemClientDispatchEvent");
+    if (!_clientCreate && bks) _clientCreate = (ACClientCreateFn)dlsym(bks, "IOHIDEventSystemClientCreate");
 
-    void *bks = dlopen("/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", RTLD_LAZY);
     if (bks) _bksInfo = (ACBKSDigitizerInfoFn)dlsym(bks, "BKSHIDEventSetDigitizerInfo");
 
     _resolved = (_createDigitizer && _createFinger && _appendEvent &&

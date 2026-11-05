@@ -251,10 +251,19 @@ static char kACFieldKey;
     [self buttonRow:@"测试：注入一次点击（屏幕中心）" action:^(UIView *v) {
         CGPoint p = CGPointMake([UIScreen mainScreen].bounds.size.width / 2,
                                 [UIScreen mainScreen].bounds.size.height / 2);
+        [[ACFloatingPanel shared] flashToast:@"已发送，3秒内别碰屏幕，稍后显示诊断…"];
+        gACDiagTouchReached = NO;
+        gACDiagDeadline = [[NSProcessInfo processInfo] systemUptime] + 2.5;
         [[ACFloatingPanel shared] showTapMarkerAt:p];
         [[HIDTouch shared] tapAt:p holdMs:80 touchID:1];
-        // 把实际通道/能力显示出来，不生效时截图即可定位
-        [[ACFloatingPanel shared] flashToast:[[HIDTouch shared] diagnosticInfo]];
+        // 3 秒后给出完整分层诊断（用户截图回报）
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            NSString *diag = [[HIDTouch shared] diagnosticInfo];
+            diag = [diag stringByAppendingFormat:@" 到达UIKit=%@",
+                    gACDiagTouchReached ? @"✓" : @"✗"];
+            [[ACFloatingPanel shared] flashToast:diag];
+        });
     }];
 
     [self section:@"⑤  辅助功能（复刻原版）"];

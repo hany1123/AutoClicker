@@ -63,6 +63,11 @@ static NSString * const kACNotifyAutoStartState  = @"LBB5_随启动自动执行�
 static NSString * const kACNotifyEditorRecordDone = @"LBB5_动作编辑器录制完成通知";
 static NSString * const kACNotifySettingsChanged = @"LBB5_设置变更通知";
 
+// ---------- 分层诊断（定义在 Tweak.xm / HIDTouch.m）----------
+// 测试按钮置一个 2.5 秒的观察窗口；sendEvent hook 在窗口内收到触摸 = 事件到达 UIKit
+extern BOOL   gACDiagTouchReached;   // 定义于 Tweak.xm
+extern double gACDiagDeadline;
+
 // ---------- 动作类型（与原版 __ustring 中的九个名称一一对应） ----------
 typedef NS_ENUM(NSInteger, ACActionType) {
     ACActionTypeTap        = 0,   // 点击

@@ -15,6 +15,10 @@
 
 static UIView *g_shieldView = nil;
 
+// —— 分层诊断：注入的 HID 事件有没有走到 UIKit 的 sendEvent: ——
+BOOL gACDiagTouchReached = NO;
+double gACDiagDeadline = 0.0;
+
 #pragma mark - 辅助功能：防录屏 / 自动关闭弹窗
 
 static void ACUpdateCaptureShield(void) {
@@ -70,6 +74,11 @@ static void ACCloseSystemPopup(void) {
 // 触摸录制：把宿主 App 的所有触摸事件转发给录制管理器
 - (void)sendEvent:(UIEvent *)event {
     if ([ACRecorder shared].recording) [[ACRecorder shared] handleEvent:event];
+    // 诊断窗口内收到任何触摸事件 = 注入事件成功到达 UIKit
+    if (gACDiagDeadline > 0 && [[NSProcessInfo processInfo] systemUptime] < gACDiagDeadline
+        && event.allTouches.count > 0) {
+        gACDiagTouchReached = YES;
+    }
     %orig;
 }
 
