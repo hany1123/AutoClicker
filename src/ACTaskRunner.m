@@ -7,6 +7,7 @@
 #import "ACRecorder.h"
 #import "ACConfig.h"
 #import "ACFloatingPanel.h"
+#import "ACOriginalBridge.h"
 #import <unistd.h>
 
 @interface ACTaskRunner () {
@@ -51,6 +52,35 @@
         ACLog(@"动作列表为空或坐标未设置，拒绝启动");
         return;
     }
+
+    // ---------- 桥接模式：原版连点器同时注入时，点击全走原版引擎 ----------
+    // 原版的触摸注入在巨魔环境实证可用；我们的复刻引擎作为回退。
+    if ([ACOriginalBridge originalAvailable]) {
+        _stopRequested = NO;
+        _round = 0;
+        self.currentActions = executable;
+        self.overallRepeat = repeat;
+        self.running = YES;
+        [self postState];
+
+        NSString *bridgeErr = nil;
+        NSInteger rc = [ACOriginalBridge startWithActions:executable
+                                             overallTimes:repeat
+                                                    error:&bridgeErr];
+        if (rc == 0) {
+            self.hintText = @"已交由原版引擎执行（点悬浮球或按音量键停止）";
+            ACLog(@"桥接成功：%lu 个动作交由原版引擎执行，整体次数 %ld",
+                  (unsigned long)executable.count, (long)repeat);
+            [self monitorBridgeEngine];
+            return;
+        }
+        // 桥接失败 → 回退自带引擎
+        ACLog(@"桥接原版引擎失败(%@)，回退自带复刻引擎", bridgeErr);
+        self.running = NO;
+        [self postState];
+    }
+    // ------------------------------------------------------------------
+
     _stopRequested = NO;
     _round = 0;
     self.running = YES;
@@ -67,9 +97,25 @@
 - (void)stop {
     if (!self.running) return;
     _stopRequested = YES;
+    [ACOriginalBridge stopExecution];      // 桥接模式下停掉原版执行器
     [[ACRecorder shared] stopPlayback];
     self.hintText = @"请求停止…";
     ACLog(@"请求停止执行");
+}
+
+// 桥接模式监视：轮询原版执行器的「正在执行」状态，直到它跑完或被我们叫停
+- (void)monitorBridgeEngine {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        while (!self->_stopRequested && [ACOriginalBridge isRunning]) {
+            usleep(200 * 1000);   // 200ms 轮询
+        }
+        if (self->_stopRequested) [ACOriginalBridge stopExecution];
+        self->_stopRequested = NO;
+        self.running = NO;
+        self.currentRound = 0;
+        [self postState];
+        ACLog(@"原版引擎执行结束（或已停止）");
+    });
 }
 
 - (void)postState {
