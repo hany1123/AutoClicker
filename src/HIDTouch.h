@@ -33,6 +33,8 @@ typedef NS_ENUM(NSInteger, ACInjectChannel) {
 - (BOOL)globalChannelAvailable;
 - (BOOL)hidEnqueueAvailable;
 - (ACInjectChannel)effectiveChannel;   // 依据配置与运行时能力决定实际通道
+- (NSString *)diagnosticInfo;          // 一行诊断：实际通道/入队API/contextId
+- (UIWindow *)hostWindowForInjection;  // 宿主 App 自己的窗口（排除悬浮窗）
 
 // 底层：单指事件
 - (void)sendPhase:(ACTouchPhase)phase point:(CGPoint)point touchID:(NSUInteger)touchID;

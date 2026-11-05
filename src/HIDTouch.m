@@ -43,22 +43,34 @@
 typedef CFTypeRef ACHIDEventRef;
 typedef CFTypeRef ACHIDClientRef;
 
-// IOHIDEventCreateDigitizerEvent 的常用 ABI（iOS 13~16）：
-// 8 个整型参数 + 14 个浮点参数，随后用 Set*Value 覆写关键字段，避免版本差异。
+// IOHIDEventCreateDigitizerEvent 的真实 ABI（IOKit 私有头 IOHIDEventTypes.h，iOS 13~16 一致）：
+// IOHIDEventRef IOHIDEventCreateDigitizerEvent(CFAllocatorRef, uint64_t timeStamp,
+//     uint32_t index, uint32_t identity, uint32_t eventMask, uint32_t buttonMask,
+//     float x, float y, float z, float tipPressure, float barrelPressure,
+//     Boolean range, Boolean touch);          —— 共 13 个参数
 typedef ACHIDEventRef (*ACCreateDigitizerFn)(CFAllocatorRef, uint64_t,
-    uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
-    float, float, float, float, float, float, float, float,
-    float, float, float, float, float, float);
+    uint32_t, uint32_t, uint32_t, uint32_t,
+    float, float, float, float, float,
+    uint8_t, uint8_t);
+// IOHIDEventRef IOHIDEventCreateDigitizerFingerEvent(CFAllocatorRef, uint64_t timeStamp,
+//     uint32_t index, uint32_t identity, uint32_t eventMask,
+//     float x, float y, float z, float tipPressure, float twist,
+//     Boolean range, Boolean touch);          —— 共 12 个参数
 typedef ACHIDEventRef (*ACCreateFingerFn)(CFAllocatorRef, uint64_t,
-    uint32_t, uint32_t, uint32_t, float, float, float, float, float, uint32_t);
+    uint32_t, uint32_t, uint32_t,
+    float, float, float, float, float,
+    uint8_t, uint8_t);
 typedef void  (*ACAppendEventFn)(ACHIDEventRef, ACHIDEventRef);
 typedef void  (*ACSetFloatFn)(ACHIDEventRef, uint32_t, float);
 typedef void  (*ACSetIntFn)(ACHIDEventRef, uint32_t, uint32_t);
 typedef void  (*ACSetSenderFn)(ACHIDEventRef, uint64_t);
 typedef ACHIDClientRef (*ACClientCreateFn)(CFAllocatorRef);
 typedef void  (*ACDispatchFn)(ACHIDClientRef, ACHIDEventRef);
-// BKSHIDEventSetDigitizerInfo(event, contextId, systemGestureisTouching, isTouching, displayUUID, initialTimestamp, touchCount, initialLocation)
-typedef void  (*ACBKSDigitizerInfoFn)(ACHIDEventRef, uint32_t, uint8_t, uint8_t, void *, uint64_t, uint32_t, CGPoint);
+// void BKSHIDEventSetDigitizerInfo(IOHIDEventRef event, uint32_t contextID,
+//     uint8_t systemGestureisTouching, uint8_t isSystemGestureStateChangeEvent,
+//     CFStringRef displayUUID, CFTimeInterval initialTouchTimestamp, float maxForce);
+// —— 共 7 个参数（CFTimeInterval=double 走浮点寄存器，maxForce=float）
+typedef void  (*ACBKSDigitizerInfoFn)(ACHIDEventRef, uint32_t, uint8_t, uint8_t, void *, double, float);
 
 // IOHIDEventFieldDigitizer*（IOHIDEventTypes.h）
 #define kACFieldDigitizerX       0x30000
@@ -138,6 +150,22 @@ static const uint64_t kACSenderID = 0x8000000817319375ULL;
 }
 - (BOOL)globalChannelAvailable { return _resolved && _client != NULL; }
 
+// 一行诊断信息：测试按钮点击后显示到悬浮球状态条，用户截图即可回报
+- (NSString *)diagnosticInfo {
+    BOOL enq = [[self _app] respondsToSelector:@selector(_enqueueHIDEvent:)];
+    UIWindow *hw = [self hostWindowForInjection];
+    uint32_t ctx = (hw && [hw respondsToSelector:@selector(_contextId)])
+                   ? (uint32_t)[(id)hw _contextId] : 0;
+    NSString *chName = @"?";
+    switch ([self effectiveChannel]) {
+        case ACInjectChannelInProcess:  chName = @"UITouch"; break;
+        case ACInjectChannelGlobalHID:  chName = @"全局HID"; break;
+        case ACInjectChannelHIDEnqueue: chName = @"HID入队"; break;
+    }
+    return [NSString stringWithFormat:@"通道=%@ 入队API=%@ ctx=%u BKS=%@",
+            chName, enq ? @"有" : @"无", ctx, _bksInfo ? @"有" : @"无"];
+}
+
 - (ACInjectChannel)effectiveChannel {
     NSInteger cfg = [[ACConfig shared] injectChannel];
     if (cfg == ACInjectChannelHIDEnqueue) {
@@ -163,6 +191,18 @@ static const uint64_t kACSenderID = 0x8000000817319375ULL;
         }
     }
     return w;
+}
+
+// 事件必须投递到「宿主 App 自己的窗口」——绝不能是我们自己的悬浮窗，
+// 否则 contextId 绑错，事件被路由到悬浮窗、宿主界面毫无反应。
+- (UIWindow *)hostWindowForInjection {
+    for (UIWindow *w in [self _app].windows) {
+        NSString *cls = NSStringFromClass([w class]);
+        if ([cls containsString:@"ACPassthroughWindow"]) continue;   // 我们自己的悬浮窗
+        if (w.hidden || w.frame.size.width <= 0 || w.frame.size.height <= 0) continue;
+        return w;
+    }
+    return [self keyWindow];
 }
 
 #pragma mark - 通道 0：进程内 UITouch 伪造
@@ -220,28 +260,26 @@ static const uint64_t kACSenderID = 0x8000000817319375ULL;
                           senderID:(BOOL)useSender {
     uint64_t ts = mach_absolute_time();
     float x = (float)(point.x * s), y = (float)(point.y * s);
+    BOOL touching = (phase != ACTouchPhaseEnded);
     uint32_t mask = kACDigitizerEventPosition | kACDigitizerEventRange |
-                    ((phase != ACTouchPhaseEnded) ? kACDigitizerEventTouch : 0);
+                    (touching ? kACDigitizerEventTouch : 0);
 
+    // 父 digitizer 事件：index=0, identity=tid, buttonMask=0, tipPressure=触摸时1.0
     ACHIDEventRef parent = _createDigitizer(kCFAllocatorDefault, ts,
-        0, (uint32_t)tid, (uint32_t)tid + 1, mask, 0, 0,
-        x, y, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f,
-        0.f, 0.f, 0.f, 0.f, 0.f, 0.f);
+        0, (uint32_t)tid, mask, 0,
+        x, y, 0.f, (touching ? 1.f : 0.f), 0.f,
+        (uint8_t)1, (uint8_t)touching);
     if (!parent) return NULL;
 
+    // 子 finger 事件：index=0, identity=tid, twist=0
     ACHIDEventRef finger = _createFinger(kCFAllocatorDefault, ts,
-        (uint32_t)tid, (uint32_t)tid + 1, mask,
-        x, y, 0.f, (phase == ACTouchPhaseEnded ? 0.f : 0.3f), 0.f, 0);
+        0, (uint32_t)tid, mask,
+        x, y, 0.f, (touching ? 0.3f : 0.f), 0.f,
+        (uint8_t)1, (uint8_t)touching);
     if (finger) {
-        if (_setFloat) {
-            _setFloat(finger, kACFieldDigitizerX, x);
-            _setFloat(finger, kACFieldDigitizerY, y);
-            _setFloat(finger, kACFieldDigitizerPressure, (phase == ACTouchPhaseEnded ? 0.f : 0.3f));
-        }
-        if (_setInt) {
-            _setInt(finger, kACFieldDigitizerTouch, (phase != ACTouchPhaseEnded) ? 1 : 0);
-            _setInt(finger, kACFieldDigitizerRange, 1);
-        }
+        // 注意：不要再用 IOHIDEventSetFloatValue/SetIntegerValue 手写字段——
+        // 构造函数参数已带全 x/y/pressure/range/touch，字段枚举值在各 iOS 版本有差异，
+        // 手写容易写错字段反而污染事件（0x30003 是 ButtonMask、0x30010 是 IsDisplayIntegrated）。
         _appendEvent(parent, finger);
         CFRelease(finger);
     }
@@ -272,7 +310,7 @@ static const uint64_t kACSenderID = 0x8000000817319375ULL;
         [self sendInProcessPhase:phase point:point touchID:tid];
         return;
     }
-    UIWindow *w = [self keyWindow];
+    UIWindow *w = [self hostWindowForInjection];
     uint32_t contextId = 0;
     if (w && [w respondsToSelector:@selector(_contextId)]) {
         contextId = (uint32_t)[(id)w _contextId];
@@ -282,8 +320,8 @@ static const uint64_t kACSenderID = 0x8000000817319375ULL;
                                             senderID:YES];
     if (!parent) return;
     if (_bksInfo) {
-        // 绑定到当前窗口的显示上下文，BackBoard/UIKit 才知道事件属于谁
-        _bksInfo(parent, contextId, 0, 0, NULL, 0, 0, CGPointZero);
+        // 绑定到宿主窗口的显示上下文，BackBoard/UIKit 才知道事件属于谁
+        _bksInfo(parent, contextId, 0, 0, NULL, 0.0, 0.f);
     }
     [(id)[self _app] _enqueueHIDEvent:parent];
     CFRelease(parent);

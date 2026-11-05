@@ -250,7 +250,7 @@
     dispatch_async(dispatch_get_main_queue(), ^{
         self->_status.text = text;
         self->_status.hidden = NO;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             if (![ACTaskRunner shared].running) self->_status.hidden = YES;
         });

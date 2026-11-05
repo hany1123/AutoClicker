@@ -251,8 +251,10 @@ static char kACFieldKey;
     [self buttonRow:@"测试：注入一次点击（屏幕中心）" action:^(UIView *v) {
         CGPoint p = CGPointMake([UIScreen mainScreen].bounds.size.width / 2,
                                 [UIScreen mainScreen].bounds.size.height / 2);
-        [[HIDTouch shared] tapAt:p holdMs:80 touchID:1];
         [[ACFloatingPanel shared] showTapMarkerAt:p];
+        [[HIDTouch shared] tapAt:p holdMs:80 touchID:1];
+        // 把实际通道/能力显示出来，不生效时截图即可定位
+        [[ACFloatingPanel shared] flashToast:[[HIDTouch shared] diagnosticInfo]];
     }];
 
     [self section:@"⑤  辅助功能（复刻原版）"];

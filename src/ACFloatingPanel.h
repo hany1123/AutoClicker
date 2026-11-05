@@ -13,5 +13,6 @@
 - (void)updateState;
 - (void)openSettings;
 - (void)showTapMarkerAt:(CGPoint)p;   // 执行时在点击位置画红色准星（默认开）
+- (void)flashToast:(NSString *)text;  // 状态条短提示（3.5秒，截图诊断用）
 
 @end
