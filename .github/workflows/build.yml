@@ -42,3 +42,11 @@ jobs:
           name: LBB5AutoClicker-deb
           path: packages/*.deb
           if-no-files-found: warn
+
+      # 巨魔（TrollStore/TrollFools）注入用的是裸 dylib，不需要 deb
+      - name: 上传裸 dylib（巨魔注入用）
+        uses: actions/upload-artifact@v4
+        with:
+          name: LBB5AutoClicker-dylib
+          path: .theos/obj/LBB5AutoClicker.dylib
+          if-no-files-found: warn
