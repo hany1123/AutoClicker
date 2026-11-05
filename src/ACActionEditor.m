@@ -8,6 +8,7 @@
 #import "ACConfig.h"
 #import "ACAction.h"
 #import "ACRecorder.h"
+#import "ACFloatingPanel.h"
 
 #define EDText  [UIColor colorWithWhite:0.15 alpha:1]
 #define EDMuted [UIColor colorWithWhite:0.45 alpha:1]
@@ -97,6 +98,7 @@
 - (void)close {
     [_mask removeFromSuperview];
     _mask = nil;
+    [[ACFloatingPanel shared] hideEditingWindow];   // 隐藏编辑窗口，把 keyWindow 还给宿主 App
     [[ACConfig shared] saveCurrentIfNeeded];
 }
 

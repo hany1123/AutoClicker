@@ -15,9 +15,15 @@
 // 关键：只有触摸落在"可交互子视图"（悬浮球/菜单/弹窗容器）内时才让本窗口接收，
 // 其余区域 pointInside 返回 NO，事件自动落到下层目标 App 的窗口。
 // 不能用"hitTest 返回 nil"的方式实现穿透——rootViewController 的全屏视图会吞掉触摸。
+//
+// 【重要】canBecomeKeyWindow 必须返回 NO：
+// 原版连点器的面板把触摸路由给 keyWindow；如果我们抢到 keyWindow，
+// 原版会把全部触摸转发进我们的窗口，再被 pointInside 拒收——
+// 结果就是"只能点我们的插件，屏幕和原版面板全点不了"（实测症状）。
 @interface ACPassthroughWindow : UIWindow
 @end
 @implementation ACPassthroughWindow
+- (BOOL)canBecomeKeyWindow { return NO; }
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
     for (UIView *sub in self.subviews) {
         if (sub.hidden || sub.alpha < 0.01f || !sub.userInteractionEnabled) continue;
@@ -30,6 +36,7 @@
 
 @interface ACFloatingPanel () <UIGestureRecognizerDelegate> {
     ACPassthroughWindow *_window;
+    UIWindow    *_editingWindow;   // 设置/编辑专用（可成为 keyWindow）
     UIButton   *_ball;
     UIView     *_menu;
     UILabel    *_status;
@@ -81,7 +88,9 @@
         if (self->_window) { [self applyStyle]; [self updateState]; return; }
         CGRect bounds = [UIScreen mainScreen].bounds;
         self->_window = [[ACPassthroughWindow alloc] initWithFrame:bounds];
-        self->_window.windowLevel = UIWindowLevelAlert + 100;
+        // 级别压到 alert 之下：让原版面板窗口（alert 级）叠在我们之上，
+        // 我们只压宿主 App 的普通窗口。这样点原版面板时它的窗口先收到触摸。
+        self->_window.windowLevel = UIWindowLevelAlert - 1;
         self->_window.backgroundColor = [UIColor clearColor];
         self->_window.hidden = NO;
         self->_window.userInteractionEnabled = YES;
@@ -272,7 +281,7 @@
             [[ACTaskRunner shared] toggleWithActions:c.actions overallRepeat:c.overallRepeat];
             break;
         }
-        case 101: [[ACActionEditor shared] showInWindow:_window]; break;
+        case 101: [[ACActionEditor shared] showInWindow:[self editingWindow]]; break;
         case 102: [[ACAutoStart shared] triggerNow]; break;
         case 103: [[ACAutoStart shared] cancelPending]; break;
         case 104: [self openSettings]; break;
@@ -282,7 +291,54 @@
 }
 
 - (void)openSettings {
-    [[ACSettingsPanel shared] showInWindow:_window];
+    [[ACSettingsPanel shared] showInWindow:[self editingWindow]];
+}
+
+#pragma mark - 编辑专用窗口
+
+// 普通 UIWindow（可成为 keyWindow，UITextField 才能弹键盘）。
+// 悬浮窗口本身永不成为 keyWindow，否则会抢走原版面板的触摸路由。
+- (UIWindow *)editingWindow {
+    if (!_editingWindow) {
+        CGRect bounds = [UIScreen mainScreen].bounds;
+        _editingWindow = [[UIWindow alloc] initWithFrame:bounds];
+        _editingWindow.windowLevel = UIWindowLevelAlert + 50;
+        _editingWindow.backgroundColor = [UIColor clearColor];
+        _editingWindow.rootViewController = [[UIViewController alloc] init];
+        if (@available(iOS 13.0, *)) {
+            for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+                if ([scene isKindOfClass:[UIWindowScene class]]) {
+                    _editingWindow.windowScene = (UIWindowScene *)scene;
+                    break;
+                }
+            }
+        }
+    }
+    _editingWindow.hidden = NO;
+    [_editingWindow makeKeyAndVisible];
+    return _editingWindow;
+}
+
+- (void)hideEditingWindow {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_editingWindow) {
+            self->_editingWindow.hidden = YES;
+            // 把 key 还给宿主 App
+            UIWindow *app = nil;
+            if ([[UIApplication sharedApplication] respondsToSelector:@selector(keyWindow)]) {
+                app = [UIApplication sharedApplication].keyWindow;
+            }
+            if (!app || app == self->_editingWindow) {
+                for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+                    if ([scene isKindOfClass:[UIWindowScene class]]) {
+                        UIWindow *w = ((UIWindowScene *)scene).keyWindow;
+                        if (w && w != self->_editingWindow) { app = w; break; }
+                    }
+                }
+            }
+            if (app && [app canBecomeKeyWindow]) [app makeKeyWindow];
+        }
+    });
 }
 
 - (void)openScriptManager {

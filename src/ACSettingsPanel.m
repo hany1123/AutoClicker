@@ -82,6 +82,7 @@ static char kACFieldKey;
     // 输入结束 + 保存
     for (UITextField *f in _fields) [f resignFirstResponder];
     [_mask removeFromSuperview];
+    [[ACFloatingPanel shared] hideEditingWindow];   // 隐藏编辑窗口，把 keyWindow 还给宿主 App
     [[ACConfig shared] saveCurrentIfNeeded];
     [[ACAutoStart shared] refreshConfig];
     [[ACFloatingPanel shared] updateState];
