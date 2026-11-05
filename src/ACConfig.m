@@ -89,6 +89,9 @@ static NSString * const kACScriptFolder      = @"连点器5.0配置/脚本";
     _autoStartCountdown       = [self boolFor:kACKeyAutoStartCountdown def:YES];
     _volumeKeyStop            = [self boolFor:kACKeyVolumeStop def:YES];
     _showTapMarker            = [self boolFor:kACKeyShowTapMarker def:YES];
+    _injectChannel            = [self intFor:kACKeyInjectChannel def:2];
+    if (_injectChannel < 0 || _injectChannel > 2) _injectChannel = 2;
+    _roundIntervalMs          = [self intFor:kACKeyRoundInterval def:500];
 
     [self restoreCurrentIfNeeded];
 }
@@ -124,6 +127,8 @@ AC_INT_PROP(_overallRepeat, OverallRepeat, kACKeyOverallRepeat)
 AC_INT_PROP(_timedStartSec, TimedStartSec, kACKeyTimedStart)
 AC_INT_PROP(_timedStopSec,  TimedStopSec,  kACKeyTimedStop)
 AC_INT_PROP(_autoStartOverallRepeat, AutoStartOverallRepeat, kACKeyAutoStartRepeat)
+AC_INT_PROP(_injectChannel,   InjectChannel,   kACKeyInjectChannel)
+AC_INT_PROP(_roundIntervalMs, RoundIntervalMs, kACKeyRoundInterval)
 AC_DBL_PROP(_autoStartDelay,  AutoStartDelay,  kACKeyAutoStartDelay)
 AC_DBL_PROP(_autoStartMinGap, AutoStartMinGap, kACKeyAutoStartMinGap)
 AC_STR_PROP(_touchText,             TouchText,             kACKeyTouchText)

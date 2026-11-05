@@ -59,8 +59,21 @@
         [nc addObserver:self selector:@selector(updateState) name:kACNotifyRunnerState object:nil];
         [nc addObserver:self selector:@selector(updateState) name:kACNotifyAutoStartState object:nil];
         [nc addObserver:self selector:@selector(settingsChanged:) name:kACNotifySettingsChanged object:nil];
+        // 双保险：音量键急停（ACAutoStart 里已注册一份，这里再注册确保一定能收到）
+        [nc addObserver:self selector:@selector(volumeKeyPressed:)
+                   name:@"AVSystemController_SystemVolumeDidChangeNotification" object:nil];
     }
     return self;
+}
+
+- (void)volumeKeyPressed:(NSNotification *)n {
+    if (![ACConfig shared].volumeKeyStop) return;
+    if (![ACTaskRunner shared].running) return;   // 没在执行就不打扰
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[ACTaskRunner shared] stop];
+        [[ACAutoStart shared] cancelPending];
+        [self flashToast:@"音量键急停 ✓"];
+    });
 }
 
 - (void)show {
@@ -223,7 +236,25 @@
         [[NSNotificationCenter defaultCenter] postNotificationName:kACNotifyEditorRecordDone object:nil];
         return;
     }
+    // 执行中：点悬浮球 = 立即急停（不再弹菜单，最可靠的一键停止方式）
+    if ([ACTaskRunner shared].running) {
+        [[ACTaskRunner shared] stop];
+        [[ACAutoStart shared] cancelPending];
+        [self flashToast:@"已急停 ✓"];
+        return;
+    }
     [self toggleMenu];
+}
+
+- (void)flashToast:(NSString *)text {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self->_status.text = text;
+        self->_status.hidden = NO;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            if (![ACTaskRunner shared].running) self->_status.hidden = YES;
+        });
+    });
 }
 
 - (void)toggleMenu {

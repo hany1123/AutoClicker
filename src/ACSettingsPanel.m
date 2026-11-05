@@ -170,6 +170,12 @@ static char kACFieldKey;
     else if ([key isEqualToString:@"script"])  c.autoStartScriptName = tf.text ?: @"";
     else if ([key isEqualToString:@"timedStart"]) c.timedStartSec = (NSInteger)v;
     else if ([key isEqualToString:@"timedStop"])  c.timedStopSec = (NSInteger)v;
+    else if ([key isEqualToString:@"roundMs"])    c.roundIntervalMs = MAX(20, (NSInteger)v);
+    else if ([key isEqualToString:@"channel"]) {
+        NSInteger ch = (NSInteger)v;
+        if (ch < 0 || ch > 2) ch = 2;
+        c.injectChannel = ch;
+    }
 }
 
 #pragma mark - 内容
@@ -216,6 +222,9 @@ static char kACFieldKey;
     [self inputRow:@"整体执行次数（0=无限循环）"
              value:[NSString stringWithFormat:@"%ld", (long)c.overallRepeat]
        placeholder:@"0" key:@"overall"];
+    [self inputRow:@"每轮间隔（毫秒，点击频率）"
+             value:[NSString stringWithFormat:@"%ld", (long)c.roundIntervalMs]
+       placeholder:@"500" key:@"roundMs"];
     [self inputRow:@"定时启动（当天秒数，-1关闭）"
              value:[NSString stringWithFormat:@"%ld", (long)c.timedStartSec]
        placeholder:@"-1" key:@"timedStart"];
@@ -236,12 +245,14 @@ static char kACFieldKey;
     }];
 
     [self section:@"④  触摸注入通道"];
-    [self switchRow:@"全局 HID 通道（跨界面，需私有 API）"
-                 on:([HIDTouch shared].channel == ACInjectChannelGlobalHID) changed:^(UIView *v) {
-        [HIDTouch shared].channel = [(UISwitch *)v isOn] ? ACInjectChannelGlobalHID : ACInjectChannelInProcess;
-        if ([(UISwitch *)v isOn] && ![[HIDTouch shared] globalChannelAvailable]) {
-            ACLog(@"全局通道不可用，已自动回落到进程内通道");
-        }
+    [self inputRow:@"注入通道（0触摸/1全局/2推荐）"
+             value:[NSString stringWithFormat:@"%ld", (long)c.injectChannel]
+       placeholder:@"2" key:@"channel"];
+    [self buttonRow:@"测试：注入一次点击（屏幕中心）" action:^(UIView *v) {
+        CGPoint p = CGPointMake([UIScreen mainScreen].bounds.size.width / 2,
+                                [UIScreen mainScreen].bounds.size.height / 2);
+        [[HIDTouch shared] tapAt:p holdMs:80 touchID:1];
+        [[ACFloatingPanel shared] showTapMarkerAt:p];
     }];
 
     [self section:@"⑤  辅助功能（复刻原版）"];

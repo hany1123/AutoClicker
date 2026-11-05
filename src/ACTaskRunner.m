@@ -88,8 +88,10 @@
         [self runActions:self.currentActions depth:0];
         if (_stopRequested) break;
         if (self.overallRepeat > 0 && _round >= self.overallRepeat) break;
-        // 每一轮之间给一个可取消的短间隔，避免 CPU 空转
-        if (![self cancellableWaitMs:50]) break;
+        // 每一轮之间给一个可取消的间隔（用户可设置，默认 500ms），避免 CPU 空转
+        NSInteger ms = [[ACConfig shared] roundIntervalMs];
+        if (ms < 20) ms = 20;
+        if (![self cancellableWaitMs:(int)ms]) break;
     }
     _stopRequested = NO;
     self.running = NO;

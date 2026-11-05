@@ -148,7 +148,8 @@
         [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
             tf.placeholder = p[0];
             tf.text = p[1];
-            tf.textColor = EDText;
+            tf.textColor = [UIColor colorWithWhite:0.13 alpha:1];   // 写死深色，暗色模式宿主里也可见
+            tf.backgroundColor = [UIColor whiteColor];               // 写死白底，防暗色模式白底白字
         }];
     }
     [ac addAction:[UIAlertAction actionWithTitle:@"💾 保存" style:UIAlertActionStyleDefault

@@ -1,10 +1,10 @@
 //
 //  HIDTouch.h —— 全局触摸模拟层
 //
-//  通道 A（默认）：进程内注入。构造 UITouch/UIEvent 后走 [UIApplication sendEvent:]。
-//                  不依赖私有 ABI，iOS 13~16 通用；对"注入到目标 App 的 tweak"完全够用。
-//  通道 B（可选）：全局注入。与逆向原版一致，动态解析 IOKit 的 IOHIDEvent* 系列 +
-//                  BackBoardServices，事件派发到系统 HID 层，可跨界面/跨窗口。
+//  通道 0（进程内触摸）：构造 UITouch/UIEvent 走 sendEvent:。老方案，新系统上可能无效。
+//  通道 1（全局 HID）  ：IOHIDEventSystemClientDispatchEvent，需要系统权限，巨魔沙盒大概率无效。
+//  通道 2（HID 入队★推荐）：IOHIDEvent 构造 + BKSHIDEventSetDigitizerInfo(绑定窗口 contextId)
+//                          + [UIApplication _enqueueHIDEvent:] —— 原版「老贝贝连点器」同款。
 //
 #import "ACCommon.h"
 
@@ -15,22 +15,24 @@ typedef NS_ENUM(NSInteger, ACTouchPhase) {
 };
 
 typedef NS_ENUM(NSInteger, ACInjectChannel) {
-    ACInjectChannelInProcess = 0,   // 默认
-    ACInjectChannelGlobalHID = 1,
+    ACInjectChannelInProcess  = 0,   // UITouch 伪造
+    ACInjectChannelGlobalHID  = 1,   // 系统级派发（需权限）
+    ACInjectChannelHIDEnqueue = 2,   // 原版同款：HID 事件入队（推荐）
 };
 
 @interface HIDTouch : NSObject
 
 + (instancetype)shared;
 
-@property (nonatomic, assign) ACInjectChannel channel;
 @property (nonatomic, assign) CGFloat coordinateScale;    // 全局通道坐标缩放，默认 1.0（点坐标直传）
-@property (nonatomic, assign) BOOL useGlobalIfAvailable; // 全局通道解析失败时自动回落到进程内
+@property (nonatomic, assign) BOOL useGlobalIfAvailable; // 全局通道解析失败时自动回落
 
 // 触摸轨迹可视化回调（悬浮球画圆圈/文本用）
 @property (nonatomic, copy) void (^onTouch)(ACTouchPhase phase, CGPoint point, NSUInteger touchID);
 
 - (BOOL)globalChannelAvailable;
+- (BOOL)hidEnqueueAvailable;
+- (ACInjectChannel)effectiveChannel;   // 依据配置与运行时能力决定实际通道
 
 // 底层：单指事件
 - (void)sendPhase:(ACTouchPhase)phase point:(CGPoint)point touchID:(NSUInteger)touchID;

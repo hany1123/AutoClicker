@@ -23,6 +23,8 @@
 @property (nonatomic, assign) BOOL   autoStartCountdown;
 @property (nonatomic, assign) BOOL   volumeKeyStop;
 @property (nonatomic, assign) BOOL   showTapMarker;   // 执行时在点击位置显示准星光标
+@property (nonatomic, assign) NSInteger injectChannel;  // 0=UITouch 1=全局派发 2=HID入队(推荐)
+@property (nonatomic, assign) NSInteger roundIntervalMs; // 每轮动作之间的间隔（毫秒）
 
 // ---------- 原版设置项 ----------
 @property (nonatomic, assign) BOOL   antiCapture;

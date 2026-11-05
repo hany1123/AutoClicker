@@ -53,6 +53,8 @@ static NSString * const kACKeyAutoStartCountdown = @"LBB5_随启动倒计时提�
 static NSString * const kACKeyAutoStartOnlyOnce  = @"LBB5_随启动仅一次";          // 每个进程生命周期只跑一次
 static NSString * const kACKeyShowTapMarker  = @"LBB5_执行时显示点击标记";
 static NSString * const kACKeyVolumeStop         = @"LBB5_音量键急停";
+static NSString * const kACKeyInjectChannel      = @"LBB5_注入通道";            // 0=UITouch 1=全局派发 2=HID入队(推荐)
+static NSString * const kACKeyRoundInterval      = @"LBB5_每轮间隔毫秒";        // 每执行完一轮动作后的停顿
 
 // ---------- 通知 ----------
 static NSString * const kACNotifyRunnerState     = @"LBB5_整体任务执行状态变更通知";
