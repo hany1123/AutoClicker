@@ -1,0 +1,415 @@
+//
+//  ACActionEditor.m —— 动作编辑器
+//  支持：添加（点击/双击/长按/滑动/等待/识字/录制回放）、编辑参数、
+//        屏幕选点、上移/下移、删除、保存为脚本、加载脚本
+//  所有控件颜色写死深色（宿主可能是暗色模式）
+//
+#import "ACActionEditor.h"
+#import "ACConfig.h"
+#import "ACAction.h"
+#import "ACRecorder.h"
+
+#define EDText  [UIColor colorWithWhite:0.15 alpha:1]
+#define EDMuted [UIColor colorWithWhite:0.45 alpha:1]
+
+@interface ACActionEditor () <UITableViewDataSource, UITableViewDelegate> {
+    UIWindow  *_host;
+    UIView    *_mask;
+    UIView    *_panel;
+    UITableView *_table;
+    UILabel   *_titleLabel;
+    UIWindow  *_pickWindow;
+    void (^_pickCallback)(CGPoint p);
+    ACAction  *_recordingAction;
+}
+@end
+
+@implementation ACActionEditor
+
++ (instancetype)shared {
+    static ACActionEditor *s = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [[ACActionEditor alloc] init]; });
+    return s;
+}
+
+- (instancetype)init {
+    if (self = [super init]) {
+        [[NSNotificationCenter defaultCenter] addObserver:self
+            selector:@selector(recordFinished)
+            name:kACNotifyEditorRecordDone object:nil];
+    }
+    return self;
+}
+
+#pragma mark - 界面
+
+- (void)showInWindow:(UIWindow *)window {
+    _host = window;
+    if (_mask) { [self reload]; return; }
+    CGRect b = [UIScreen mainScreen].bounds;
+    CGFloat w = MIN(b.size.width - 20, 430);
+    CGFloat h = MIN(b.size.height - 90, 700);
+
+    _mask = [[UIView alloc] initWithFrame:b];
+    _mask.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.4];
+    [window addSubview:_mask];
+
+    _panel = [[UIView alloc] initWithFrame:CGRectMake((b.size.width - w)/2, (b.size.height - h)/2, w, h)];
+    _panel.backgroundColor = [UIColor colorWithWhite:0.97 alpha:1.0];
+    _panel.layer.cornerRadius = 16;
+    _panel.clipsToBounds = YES;
+    [_mask addSubview:_panel];
+
+    _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 8, w - 120, 34)];
+    _titleLabel.font = [UIFont boldSystemFontOfSize:15];
+    _titleLabel.textColor = EDText;
+    [_panel addSubview:_titleLabel];
+
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    close.frame = CGRectMake(w - 62, 6, 50, 34);
+    [close setTitle:@"完成" forState:UIControlStateNormal];
+    [close setTitleColor:[UIColor colorWithRed:0.10 green:0.35 blue:0.75 alpha:1] forState:UIControlStateNormal];
+    [close addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
+    [_panel addSubview:close];
+
+    _table = [[UITableView alloc] initWithFrame:CGRectMake(0, 46, w, h - 46 - 48)
+                                          style:UITableViewStylePlain];
+    _table.dataSource = self;
+    _table.delegate = self;
+    _table.backgroundColor = [UIColor whiteColor];
+    _table.layer.cornerRadius = 10;
+    [_panel addSubview:_table];
+
+    UIButton *add = [UIButton buttonWithType:UIButtonTypeSystem];
+    add.frame = CGRectMake(12, h - 44, w - 24, 36);
+    [add setTitle:@"＋  添加动作" forState:UIControlStateNormal];
+    [add setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    add.backgroundColor = [UIColor colorWithRed:0.10 green:0.42 blue:0.85 alpha:1];
+    add.layer.cornerRadius = 9;
+    [add addTarget:self action:@selector(addAction) forControlEvents:UIControlEventTouchUpInside];
+    [_panel addSubview:add];
+
+    [self reload];
+}
+
+- (void)close {
+    [_mask removeFromSuperview];
+    _mask = nil;
+    [[ACConfig shared] saveCurrentIfNeeded];
+}
+
+- (void)reload {
+    if (!_mask) return;
+    _titleLabel.text = [NSString stringWithFormat:@"动作列表（%lu 个，点条目编辑）",
+                       (unsigned long)[ACConfig shared].actions.count];
+    [_table reloadData];
+}
+
+#pragma mark - 表格
+
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
+    return [ACConfig shared].actions.count;
+}
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    static NSString *idt = @"ACEdCell";
+    UITableViewCell *c = [tv dequeueReusableCellWithIdentifier:idt];
+    if (!c) c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:idt];
+    ACAction *a = [ACConfig shared].actions[ip.row];
+    c.textLabel.text = [NSString stringWithFormat:@"%ld. %@", (long)ip.row + 1, a.summary];
+    c.textLabel.textColor = EDText;
+    c.textLabel.font = [UIFont systemFontOfSize:13];
+    c.detailTextLabel.text = [NSString stringWithFormat:@"%@  ·  等待 %ldms  ·  执行 %ld 次",
+                              ACActionTypeName(a.type), (long)a.perActionWaitMs, (long)a.repeatCount];
+    c.detailTextLabel.textColor = EDMuted;
+    c.detailTextLabel.font = [UIFont systemFontOfSize:11];
+    c.backgroundColor = [UIColor whiteColor];
+    c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    return c;
+}
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    [self editAction:[ACConfig shared].actions[ip.row] index:ip.row];
+}
+
+#pragma mark - 通用编辑弹窗
+
+// pairs: @[@[label, value], ...]；onSave 收到输入值数组
+- (void)runEditor:(NSString *)title
+           fields:(NSArray *)pairs
+           onSave:(void (^)(NSArray<NSString *> *vals))onSave
+            extra:(void (^)(UIAlertController *ac))extraBlock {
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:title
+        message:@"改完点保存；选点/排序/删除在下方按钮" preferredStyle:UIAlertControllerStyleAlert];
+    for (NSArray *p in pairs) {
+        [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+            tf.placeholder = p[0];
+            tf.text = p[1];
+            tf.textColor = EDText;
+        }];
+    }
+    [ac addAction:[UIAlertAction actionWithTitle:@"💾 保存" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *a) {
+            NSMutableArray<NSString *> *vals = [NSMutableArray array];
+            for (UITextField *tf in ac.textFields) [vals addObject:tf.text ?: @""];
+            onSave(vals);
+            [[ACConfig shared] saveCurrentIfNeeded];
+            [self reload];
+        }]];
+    if (extraBlock) extraBlock(ac);
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)moveUp:(NSInteger)idx {
+    if (idx <= 0) return;
+    NSMutableArray *arr = [ACConfig shared].actions;
+    [arr exchangeObjectsAtIndexes:idx withObjectIndexes:idx - 1];
+    [[ACConfig shared] saveCurrentIfNeeded];
+    [self reload];
+}
+- (void)moveDown:(NSInteger)idx {
+    NSMutableArray *arr = [ACConfig shared].actions;
+    if (idx >= (NSInteger)arr.count - 1) return;
+    [arr exchangeObjectsAtIndexes:idx withObjectIndexes:idx + 1];
+    [[ACConfig shared] saveCurrentIfNeeded];
+    [self reload];
+}
+- (void)deleteAt:(NSInteger)idx {
+    [[ACConfig shared].actions removeObjectAtIndex:idx];
+    [[ACConfig shared] saveCurrentIfNeeded];
+    [self reload];
+}
+
+#pragma mark - 屏幕选点
+
+- (void)pickPoint:(void (^)(CGPoint p))cb {
+    if (_pickWindow) return;
+    CGRect b = [UIScreen mainScreen].bounds;
+    UIWindow *w = [[UIWindow alloc] initWithFrame:b];
+    w.windowLevel = (_host ? _host.windowLevel : UIWindowLevelAlert) + 10;
+    w.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.25];
+    w.rootViewController = [[UIViewController alloc] init];
+    w.hidden = NO;
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) { w.windowScene = (UIWindowScene *)scene; break; }
+        }
+    }
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(40, 70, b.size.width - 80, 40)];
+    tip.text = @"👆 点击目标位置，坐标自动填入";
+    tip.textAlignment = NSTextAlignmentCenter;
+    tip.textColor = [UIColor whiteColor];
+    tip.font = [UIFont boldSystemFontOfSize:14];
+    tip.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.55];
+    tip.layer.cornerRadius = 8;
+    tip.clipsToBounds = YES;
+    [w addSubview:tip];
+    [w.rootViewController.view addGestureRecognizer:
+        [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(pickerTapped:)]];
+    _pickWindow = w;
+    _pickCallback = cb;
+}
+
+- (void)pickerTapped:(UITapGestureRecognizer *)g {
+    CGPoint p = [g locationInView:_pickWindow.rootViewController.view];
+    UIWindow *w = _pickWindow;
+    _pickWindow = nil;
+    void (^cb)(CGPoint) = _pickCallback;
+    _pickCallback = nil;
+    w.hidden = YES;
+    if (cb) cb(p);
+}
+
+#pragma mark - 各类型编辑
+
+- (void)editAction:(ACAction *)a index:(NSInteger)idx {
+    NSString *head = [NSString stringWithFormat:@"第 %ld 个 · %@", (long)idx + 1, ACActionTypeName(a.type)];
+    __weak typeof(self) weak = self;
+
+    void (^sortAndDelete)(UIAlertController *) = ^(UIAlertController *ac) {
+        [ac addAction:[UIAlertAction actionWithTitle:@"⬆️ 上移" style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *t) { [weak moveUp:idx]; }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"⬇️ 下移" style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *t) { [weak moveDown:idx]; }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"🗑 删除此动作" style:UIAlertActionStyleDestructive
+            handler:^(UIAlertAction *t) { [weak deleteAt:idx]; }]];
+    };
+    void (^pickXY)(UIAlertController *) = ^(UIAlertController *ac) {
+        [ac addAction:[UIAlertAction actionWithTitle:@"📍 在屏幕上选点" style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *t) {
+                a.x = [ac.textFields[0].text doubleValue] ?: a.x;
+                a.y = [ac.textFields[1].text doubleValue] ?: a.y;
+                [ac dismissViewControllerAnimated:YES completion:^{
+                    [weak pickPoint:^(CGPoint p) {
+                        a.x = p.x; a.y = p.y;
+                        [[ACConfig shared] saveCurrentIfNeeded];
+                        [weak editAction:a index:idx];
+                    }];
+                }];
+            }]];
+    };
+
+    switch (a.type) {
+        case ACActionTypeTap:
+        case ACActionTypeDoubleTap:
+        case ACActionTypeLongPress: {
+            NSInteger hold = (a.type == ACActionTypeTap) ? a.tapHoldMs
+                           : (a.type == ACActionTypeLongPress) ? a.longPressMs : a.doubleTapHoldMs;
+            [self runEditor:head
+                fields:@[@[@"坐标X", [NSString stringWithFormat:@"%.0f", a.x]],
+                         @[@"坐标Y", [NSString stringWithFormat:@"%.0f", a.y]],
+                         @[@"按下时长(毫秒)", [NSString stringWithFormat:@"%ld", (long)hold]],
+                         @[@"执行次数", [NSString stringWithFormat:@"%ld", (long)a.repeatCount]]]
+                onSave:^(NSArray<NSString *> *vals) {
+                    a.x = [vals[0] doubleValue]; a.y = [vals[1] doubleValue];
+                    if (a.type == ACActionTypeTap) a.tapHoldMs = (NSInteger)[vals[2] integerValue];
+                    else if (a.type == ACActionTypeLongPress) a.longPressMs = (NSInteger)[vals[2] integerValue];
+                    else { a.doubleTapHoldMs = (NSInteger)[vals[2] integerValue]; a.doubleTapGapMs = 120; }
+                    a.repeatCount = (NSInteger)[vals[3] integerValue] ?: 1;
+                }
+                 extra:^(UIAlertController *ac) { pickXY(ac); sortAndDelete(ac); }];
+            break;
+        }
+        case ACActionTypeSwipe: {
+            [self runEditor:head
+                fields:@[@[@"滑动起点X", [NSString stringWithFormat:@"%.0f", a.swipeStart.x]],
+                         @[@"滑动起点Y", [NSString stringWithFormat:@"%.0f", a.swipeStart.y]],
+                         @[@"滑动终点X", [NSString stringWithFormat:@"%.0f", a.swipeEnd.x]],
+                         @[@"滑动终点Y", [NSString stringWithFormat:@"%.0f", a.swipeEnd.y]],
+                         @[@"滑动步数(越大越平滑)", [NSString stringWithFormat:@"%ld", (long)a.swipeSteps]],
+                         @[@"滑动时间(毫秒，越小越快)", [NSString stringWithFormat:@"%ld", (long)a.swipeDurationMs]]]
+                onSave:^(NSArray<NSString *> *vals) {
+                    a.swipeStart = CGPointMake([vals[0] doubleValue], [vals[1] doubleValue]);
+                    a.swipeEnd   = CGPointMake([vals[2] doubleValue], [vals[3] doubleValue]);
+                    a.swipeSteps = (NSInteger)[vals[4] integerValue] ?: 20;
+                    a.swipeDurationMs = (NSInteger)[vals[5] integerValue] ?: 300;
+                }
+                 extra:^(UIAlertController *ac) { sortAndDelete(ac); }];
+            break;
+        }
+        case ACActionTypeWait: {
+            [self runEditor:head
+                fields:@[@[@"等待时长(毫秒)", [NSString stringWithFormat:@"%ld", (long)a.waitMs]]]
+                onSave:^(NSArray<NSString *> *vals) { a.waitMs = (NSInteger)[vals[0] integerValue]; }
+                 extra:^(UIAlertController *ac) { sortAndDelete(ac); }];
+            break;
+        }
+        case ACActionTypeFindText: {
+            [self runEditor:head
+                fields:@[@[@"要识别的文字(多个用逗号隔开)", [a.texts componentsJoinedByString:@","]],
+                         @[@"命中后点击(1=是 0=否)", [NSString stringWithFormat:@"%ld", (long)a.clickTargetOnSuccess]],
+                         @[@"精确模式(1=精确 0=快速)", [NSString stringWithFormat:@"%ld", (long)a.preciseText]],
+                         @[@"每次动作等待(毫秒)", [NSString stringWithFormat:@"%ld", (long)a.perActionWaitMs]]]
+                onSave:^(NSArray<NSString *> *vals) {
+                    NSMutableArray *ts = [NSMutableArray array];
+                    for (NSString *t in [vals[0] componentsSeparatedByCharactersInSet:
+                         [NSCharacterSet characterSetWithCharactersInString:@",，"]]) {
+                        NSString *s = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+                        if (s.length) [ts addObject:s];
+                    }
+                    if (ts.count) a.texts = ts;
+                    a.clickTargetOnSuccess = [vals[1] integerValue] != 0;
+                    a.preciseText = [vals[2] integerValue] != 0;
+                    a.perActionWaitMs = (NSInteger)[vals[3] integerValue];
+                }
+                 extra:^(UIAlertController *ac) { sortAndDelete(ac); }];
+            break;
+        }
+        case ACActionTypeRecord: {
+            [self runEditor:[NSString stringWithFormat:@"%@（已录 %lu 个事件）", head,
+                             (unsigned long)a.recordEvents.count]
+                fields:@[@[@"回放倍数(1=原速)", [NSString stringWithFormat:@"%.2f", a.playbackSpeed]]]
+                onSave:^(NSArray<NSString *> *vals) {
+                    a.playbackSpeed = [vals[0] doubleValue] ?: 1.0;
+                }
+                 extra:^(UIAlertController *ac) {
+                    [ac addAction:[UIAlertAction actionWithTitle:@"⏺ 重新录制（去屏幕上操作）"
+                        style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
+                            [weak startRecordingFor:a];
+                        }]];
+                    sortAndDelete(ac);
+                }];
+            break;
+        }
+        case ACActionTypeFindImage:
+        case ACActionTypeFindColor: {
+            UIAlertController *ac = [UIAlertController alertControllerWithTitle:head
+                message:@"识图/识色需要截图取模板，请在电脑上编辑脚本 JSON 后放到\nDocuments/连点器5.0配置/脚本/\n（此类型暂不支持手机端制作）"
+                preferredStyle:UIAlertControllerStyleAlert];
+            [ac addAction:[UIAlertAction actionWithTitle:@"⬆️ 上移" style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *t) { [weak moveUp:idx]; }]];
+            [ac addAction:[UIAlertAction actionWithTitle:@"⬇️ 下移" style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *t) { [weak moveDown:idx]; }]];
+            [ac addAction:[UIAlertAction actionWithTitle:@"🗑 删除此动作" style:UIAlertActionStyleDestructive
+                handler:^(UIAlertAction *t) { [weak deleteAt:idx]; }]];
+            [ac addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleCancel handler:nil]];
+            [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+            break;
+        }
+    }
+}
+
+#pragma mark - 添加动作
+
+- (void)addAction {
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"添加动作"
+        message:@"选类型，加完自动进入编辑（可屏幕选点）" preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weak = self;
+    NSDictionary *types = @{@"点击": @(ACActionTypeTap),
+                            @"双击": @(ACActionTypeDoubleTap),
+                            @"长按": @(ACActionTypeLongPress),
+                            @"滑动": @(ACActionTypeSwipe),
+                            @"等待": @(ACActionTypeWait),
+                            @"识字(识别文字后点击)": @(ACActionTypeFindText),
+                            @"录制回放(录我的操作)": @(ACActionTypeRecord)};
+    for (NSString *name in types) {
+        [ac addAction:[UIAlertAction actionWithTitle:name style:UIAlertActionStyleDefault
+            handler:^(UIAlertAction *t) {
+                ACAction *a = [[ACAction alloc] init];
+                a.type = (ACActionType)[types[name] integerValue];
+                a.note = name;
+                if (a.type == ACActionTypeTap) {
+                    a.x = [UIScreen mainScreen].bounds.size.width / 2;
+                    a.y = [UIScreen mainScreen].bounds.size.height / 2;
+                }
+                [[ACConfig shared].actions addObject:a];
+                [[ACConfig shared] saveCurrentIfNeeded];
+                NSInteger idx = (NSInteger)[ACConfig shared].actions.count - 1;
+                [weak reload];
+                if (a.type == ACActionTypeRecord) [weak startRecordingFor:a];
+                else [weak editAction:a index:idx];
+            }]];
+    }
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    ac.popoverPresentationController.sourceView = _panel;
+    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+}
+
+#pragma mark - 录制流程
+
+- (void)startRecordingFor:(ACAction *)a {
+    _recordingAction = a;
+    [ACRecorder shared].events = [NSMutableArray array];
+    [[ACRecorder shared] startRecording];
+    // 藏起编辑器，让用户去屏幕上操作；点悬浮球结束录制
+    _mask.hidden = YES;
+    _titleLabel.text = @"⏺ 录制中…操作完点悬浮球停止";
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:nil
+        message:@"已开始录制你的触摸操作。\n操作完成后点悬浮球（会变成 ⏹）结束。"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"开始" style:UIAlertActionStyleDefault handler:nil]];
+    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)recordFinished {
+    if (!_recordingAction) return;
+    _recordingAction.recordEvents = [[ACRecorder shared].events mutableCopy] ?: [NSMutableArray array];
+    ACLog(@"录制完成，共 %lu 个事件", (unsigned long)_recordingAction.recordEvents.count);
+    [[ACConfig shared] saveCurrentIfNeeded];
+    _mask.hidden = NO;
+    [self reload];
+    _recordingAction = nil;
+}
+
+@end

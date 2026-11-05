@@ -8,6 +8,7 @@
 #import "ACAction.h"
 #import "HIDTouch.h"
 #import "ACFloatingPanel.h"
+#import "ACActionEditor.h"
 #import <objc/runtime.h>
 
 typedef void (^ACRowAction)(UIView *control);
@@ -223,8 +224,10 @@ static char kACFieldKey;
        placeholder:@"-1" key:@"timedStop"];
 
     [self section:@"③  动作列表与脚本"];
-    [self buttonRow:[NSString stringWithFormat:@"当前动作：%lu 个（点击查看/添加示例）",
-                     (unsigned long)c.actions.count] action:^(UIView *v) { [weak editActions]; }];
+    [self buttonRow:[NSString stringWithFormat:@"动作列表：%lu 个（点此添加/编辑动作）",
+                     (unsigned long)c.actions.count] action:^(UIView *v) {
+        [[ACActionEditor shared] showInWindow:_host];
+    }];
     [self buttonRow:@"保存当前配置（自动保存）" action:^(UIView *v) {
         [[ACConfig shared] saveCurrentIfNeeded];
     }];

@@ -57,6 +57,7 @@ static NSString * const kACKeyVolumeStop         = @"LBB5_音量键急停";
 static NSString * const kACNotifyRunnerState     = @"LBB5_整体任务执行状态变更通知";
 static NSString * const kACNotifyRecordFinish    = @"LBB5_点击录制管理器回放结束通知";
 static NSString * const kACNotifyAutoStartState  = @"LBB5_随启动自动执行状态变更通知";
+static NSString * const kACNotifyEditorRecordDone = @"LBB5_动作编辑器录制完成通知";
 static NSString * const kACNotifySettingsChanged = @"LBB5_设置变更通知";
 
 // ---------- 动作类型（与原版 __ustring 中的九个名称一一对应） ----------

@@ -9,6 +9,7 @@
 #import "ACRecorder.h"
 #import "HIDTouch.h"
 #import "ACSettingsPanel.h"
+#import "ACActionEditor.h"
 
 #pragma mark - 事件透传窗口
 // 关键：只有触摸落在"可交互子视图"（悬浮球/菜单/弹窗容器）内时才让本窗口接收，
@@ -174,7 +175,7 @@
 #pragma mark - 菜单
 
 - (void)buildMenu {
-    CGFloat w = 196, h = 310;
+    CGFloat w = 196, h = 352;
     CGRect bounds = [UIScreen mainScreen].bounds;
     _menu = [[UIView alloc] initWithFrame:CGRectMake(bounds.size.width - w - 12,
                                                      bounds.size.height * 0.35 + 56, w, h)];
@@ -186,8 +187,8 @@
     _menu.hidden = YES;
     [_window addSubview:_menu];
 
-    NSArray *titles = @[@"▶  开始 / 停止执行", @"⚡ 立即自动执行", @"✕  取消自动执行",
-                        @"⚙  设置", @"📂 脚本管理", @"🙈 隐藏悬浮球"];
+    NSArray *titles = @[@"▶  开始 / 停止执行", @"✎  编辑动作（加脚本）", @"⚡ 立即自动执行",
+                        @"✕  取消自动执行", @"⚙  设置", @"📂 脚本管理", @"🙈 隐藏悬浮球"];
     for (NSInteger i = 0; i < (NSInteger)titles.count; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
         b.frame = CGRectMake(12, 12 + i * 44, w - 24, 38);
@@ -202,14 +203,22 @@
         [b addTarget:self action:@selector(menuAction:) forControlEvents:UIControlEventTouchUpInside];
         [_menu addSubview:b];
     }
-    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(12, 12 + 6*44 + 2, w - 24, 20)];
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(12, 12 + 7*44 + 2, w - 24, 20)];
     tip.text = @"音量键 = 随时急停";
     tip.font = [UIFont systemFontOfSize:11];
-    tip.textColor = [UIColor grayColor];
+    tip.textColor = [UIColor colorWithWhite:0.4 alpha:1];
     [_menu addSubview:tip];
 }
 
-- (void)ballTapped:(UIButton *)b { [self toggleMenu]; }
+- (void)ballTapped:(UIButton *)b {
+    // 录制中：点悬浮球 = 停止录制，事件写回动作编辑器
+    if ([ACRecorder shared].recording) {
+        [[ACRecorder shared] stopRecording];
+        [[NSNotificationCenter defaultCenter] postNotificationName:kACNotifyEditorRecordDone object:nil];
+        return;
+    }
+    [self toggleMenu];
+}
 
 - (void)toggleMenu {
     _menuShown = !_menuShown;
@@ -226,11 +235,12 @@
             [[ACTaskRunner shared] toggleWithActions:c.actions overallRepeat:c.overallRepeat];
             break;
         }
-        case 101: [[ACAutoStart shared] triggerNow]; break;
-        case 102: [[ACAutoStart shared] cancelPending]; break;
-        case 103: [self openSettings]; break;
-        case 104: [self openScriptManager]; break;
-        case 105: [ACConfig shared].floatMode = NO; [self applyStyle]; break;
+        case 101: [[ACActionEditor shared] showInWindow:_window]; break;
+        case 102: [[ACAutoStart shared] triggerNow]; break;
+        case 103: [[ACAutoStart shared] cancelPending]; break;
+        case 104: [self openSettings]; break;
+        case 105: [self openScriptManager]; break;
+        case 106: [ACConfig shared].floatMode = NO; [self applyStyle]; break;
     }
 }
 
