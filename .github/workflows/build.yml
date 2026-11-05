@@ -34,7 +34,7 @@ jobs:
         run: |
           export THEOS="$HOME/theos"
           make clean
-          make package FINAL=1
+          make package FINALPACKAGE=1
 
       - name: 上传 .deb
         uses: actions/upload-artifact@v4
