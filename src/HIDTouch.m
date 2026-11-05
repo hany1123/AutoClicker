@@ -298,7 +298,7 @@ static const uint64_t kACSenderID = 0x8000000817319375ULL;
                                                scale:self.coordinateScale touchID:tid
                                             senderID:YES];
     if (!parent) return;
-    if (_bksInfo) _bksInfo(parent, 0, 0, 0, NULL, 0, 0, CGPointZero);
+    if (_bksInfo) _bksInfo(parent, 0, 0, 0, NULL, 0.0, 0.f);
     _dispatch(_client, parent);
     CFRelease(parent);
 }
