@@ -1,0 +1,784 @@
+调用点数: 12
+
+======== IOHIDEventCreateDigitizerEvent 调用点 0xb0380（前60后25条）========
+     000b0290  adrp     x8, #0x3de000
+     000b0294  ldr      x0, [x8, #0xd00]
+     000b0298  bl       #0x3265e0
+     000b029c  mov      x29, x29
+     000b02a0  bl       #0x31f7bc
+     000b02a4  ldr      x1, [sp]
+     000b02a8  str      x0, [sp, #0x10]
+     000b02ac  ldr      x0, [sp, #0x10]
+     000b02b0  bl       #0x3261e0
+     000b02b4  str      w0, [sp, #0xc]
+     000b02b8  ldr      w8, [sp, #0xc]
+     000b02bc  cbz      w8, #0xb02d8
+     000b02c0  b        #0xb02c4
+     000b02c4  ldr      w8, [sp, #0xc]
+     000b02c8  stur     w8, [x29, #-4]
+     000b02cc  mov      w8, #1
+     000b02d0  str      w8, [sp, #8]
+     000b02d4  b        #0xb02ec
+     000b02d8  bl       #0xb1644
+     000b02dc  stur     w0, [x29, #-4]
+     000b02e0  mov      w8, #1
+     000b02e4  str      w8, [sp, #8]
+     000b02e8  b        #0xb02ec
+     000b02ec  add      x0, sp, #0x10
+     000b02f0  mov      x1, #0
+     000b02f4  bl       #0x31f7ec
+     000b02f8  ldur     w0, [x29, #-4]
+     000b02fc  ldp      x29, x30, [sp, #0x20]
+     000b0300  add      sp, sp, #0x30
+     000b0304  ret      
+     000b0308  sub      sp, sp, #0x20
+     000b030c  stp      x29, x30, [sp, #0x10]
+     000b0310  add      x29, sp, #0x10
+     000b0314  adrp     x8, #0x3e0000
+     000b0318  ldr      x8, [x8, #0xf98]
+     000b031c  cbz      x8, #0xb0328
+     000b0320  b        #0xb0324
+     000b0324  b        #0xb03d8
+     000b0328  adrp     x8, #0x398000
+     000b032c  ldr      x8, [x8, #0x210]
+     000b0330  ldr      x8, [x8]
+     000b0334  str      x8, [sp, #8]
+     000b0338  bl       #0x31f600
+     000b033c  mov      x1, x0
+     000b0340  ldr      x0, [sp, #8]
+     000b0344  mov      x8, sp
+     000b0348  mov      w9, #1
+     000b034c  strb     w9, [x8]
+     000b0350  mov      w6, #0
+     000b0354  str      wzr, [x8, #4]
+     000b0358  mov      w2, #0x23
+     000b035c  mov      x3, x6
+     000b0360  mov      x4, x6
+     000b0364  mov      w5, #2
+     000b0368  fmov     d4, xzr
+     000b036c  fmov     d0, d4
+     000b0370  fmov     d1, d4
+     000b0374  fmov     d2, d4
+     000b0378  fmov     d3, d4
+     000b037c  mov      w7, #0
+ >>> 000b0380  bl       #0x31eef8
+     000b0384  adrp     x8, #0x3e0000
+     000b0388  str      x0, [x8, #0xf98]
+     000b038c  ldr      x0, [x8, #0xf98]
+     000b0390  mov      w1, #0x19
+     000b0394  movk     w1, #0xb, lsl #16
+     000b0398  mov      w2, #1
+     000b039c  bl       #0x31ef1c
+     000b03a0  adrp     x8, #0x3e0000
+     000b03a4  ldr      x8, [x8, #0xfa0]
+     000b03a8  cbnz     x8, #0xb03d8
+     000b03ac  b        #0xb03b0
+     000b03b0  adrp     x8, #0x398000
+     000b03b4  ldr      x8, [x8, #0x210]
+     000b03b8  ldr      x0, [x8]
+     000b03bc  mov      x1, #0
+     000b03c0  adrp     x2, #0x398000
+     000b03c4  ldr      x2, [x2, #0x218]
+     000b03c8  bl       #0x31ed18
+     000b03cc  adrp     x8, #0x3e0000
+     000b03d0  str      x0, [x8, #0xfa0]
+     000b03d4  b        #0xb03d8
+     000b03d8  ldp      x29, x30, [sp, #0x10]
+     000b03dc  add      sp, sp, #0x20
+     000b03e0  ret      
+
+======== IOHIDEventSetIntegerValue 调用点 0xb039c（前60后25条）========
+     000b02ac  ldr      x0, [sp, #0x10]
+     000b02b0  bl       #0x3261e0
+     000b02b4  str      w0, [sp, #0xc]
+     000b02b8  ldr      w8, [sp, #0xc]
+     000b02bc  cbz      w8, #0xb02d8
+     000b02c0  b        #0xb02c4
+     000b02c4  ldr      w8, [sp, #0xc]
+     000b02c8  stur     w8, [x29, #-4]
+     000b02cc  mov      w8, #1
+     000b02d0  str      w8, [sp, #8]
+     000b02d4  b        #0xb02ec
+     000b02d8  bl       #0xb1644
+     000b02dc  stur     w0, [x29, #-4]
+     000b02e0  mov      w8, #1
+     000b02e4  str      w8, [sp, #8]
+     000b02e8  b        #0xb02ec
+     000b02ec  add      x0, sp, #0x10
+     000b02f0  mov      x1, #0
+     000b02f4  bl       #0x31f7ec
+     000b02f8  ldur     w0, [x29, #-4]
+     000b02fc  ldp      x29, x30, [sp, #0x20]
+     000b0300  add      sp, sp, #0x30
+     000b0304  ret      
+     000b0308  sub      sp, sp, #0x20
+     000b030c  stp      x29, x30, [sp, #0x10]
+     000b0310  add      x29, sp, #0x10
+     000b0314  adrp     x8, #0x3e0000
+     000b0318  ldr      x8, [x8, #0xf98]
+     000b031c  cbz      x8, #0xb0328
+     000b0320  b        #0xb0324
+     000b0324  b        #0xb03d8
+     000b0328  adrp     x8, #0x398000
+     000b032c  ldr      x8, [x8, #0x210]
+     000b0330  ldr      x8, [x8]
+     000b0334  str      x8, [sp, #8]
+     000b0338  bl       #0x31f600
+     000b033c  mov      x1, x0
+     000b0340  ldr      x0, [sp, #8]
+     000b0344  mov      x8, sp
+     000b0348  mov      w9, #1
+     000b034c  strb     w9, [x8]
+     000b0350  mov      w6, #0
+     000b0354  str      wzr, [x8, #4]
+     000b0358  mov      w2, #0x23
+     000b035c  mov      x3, x6
+     000b0360  mov      x4, x6
+     000b0364  mov      w5, #2
+     000b0368  fmov     d4, xzr
+     000b036c  fmov     d0, d4
+     000b0370  fmov     d1, d4
+     000b0374  fmov     d2, d4
+     000b0378  fmov     d3, d4
+     000b037c  mov      w7, #0
+     000b0380  bl       #0x31eef8
+     000b0384  adrp     x8, #0x3e0000
+     000b0388  str      x0, [x8, #0xf98]
+     000b038c  ldr      x0, [x8, #0xf98]
+     000b0390  mov      w1, #0x19
+     000b0394  movk     w1, #0xb, lsl #16
+     000b0398  mov      w2, #1
+ >>> 000b039c  bl       #0x31ef1c
+     000b03a0  adrp     x8, #0x3e0000
+     000b03a4  ldr      x8, [x8, #0xfa0]
+     000b03a8  cbnz     x8, #0xb03d8
+     000b03ac  b        #0xb03b0
+     000b03b0  adrp     x8, #0x398000
+     000b03b4  ldr      x8, [x8, #0x210]
+     000b03b8  ldr      x0, [x8]
+     000b03bc  mov      x1, #0
+     000b03c0  adrp     x2, #0x398000
+     000b03c4  ldr      x2, [x2, #0x218]
+     000b03c8  bl       #0x31ed18
+     000b03cc  adrp     x8, #0x3e0000
+     000b03d0  str      x0, [x8, #0xfa0]
+     000b03d4  b        #0xb03d8
+     000b03d8  ldp      x29, x30, [sp, #0x10]
+     000b03dc  add      sp, sp, #0x20
+     000b03e0  ret      
+     000b03e4  sub      sp, sp, #0x50
+     000b03e8  stp      x29, x30, [sp, #0x40]
+     000b03ec  add      x29, sp, #0x40
+     000b03f0  stur     w0, [x29, #-4]
+     000b03f4  stur     s0, [x29, #-8]
+     000b03f8  stur     s1, [x29, #-0xc]
+     000b03fc  stur     w1, [x29, #-0x10]
+
+======== IOHIDEventCreateDigitizerFingerEvent 调用点 0xb0490（前60后25条）========
+     000b03a0  adrp     x8, #0x3e0000
+     000b03a4  ldr      x8, [x8, #0xfa0]
+     000b03a8  cbnz     x8, #0xb03d8
+     000b03ac  b        #0xb03b0
+     000b03b0  adrp     x8, #0x398000
+     000b03b4  ldr      x8, [x8, #0x210]
+     000b03b8  ldr      x0, [x8]
+     000b03bc  mov      x1, #0
+     000b03c0  adrp     x2, #0x398000
+     000b03c4  ldr      x2, [x2, #0x218]
+     000b03c8  bl       #0x31ed18
+     000b03cc  adrp     x8, #0x3e0000
+     000b03d0  str      x0, [x8, #0xfa0]
+     000b03d4  b        #0xb03d8
+     000b03d8  ldp      x29, x30, [sp, #0x10]
+     000b03dc  add      sp, sp, #0x20
+     000b03e0  ret      
+     000b03e4  sub      sp, sp, #0x50
+     000b03e8  stp      x29, x30, [sp, #0x40]
+     000b03ec  add      x29, sp, #0x40
+     000b03f0  stur     w0, [x29, #-4]
+     000b03f4  stur     s0, [x29, #-8]
+     000b03f8  stur     s1, [x29, #-0xc]
+     000b03fc  stur     w1, [x29, #-0x10]
+     000b0400  ldur     w8, [x29, #-4]
+     000b0404  mov      w9, #0
+     000b0408  str      w9, [sp, #4]
+     000b040c  subs     w8, w8, #0
+     000b0410  cset     w8, ne
+     000b0414  stur     w8, [x29, #-0x14]
+     000b0418  mov      w8, #7
+     000b041c  stur     w8, [x29, #-0x18]
+     000b0420  ldur     w8, [x29, #-0x10]
+     000b0424  add      w8, w8, #1
+     000b0428  stur     w8, [x29, #-0x1c]
+     000b042c  ldur     w8, [x29, #-0x10]
+     000b0430  add      w8, w8, #1
+     000b0434  str      w8, [sp, #0x20]
+     000b0438  adrp     x8, #0x398000
+     000b043c  ldr      x8, [x8, #0x210]
+     000b0440  ldr      x8, [x8]
+     000b0444  str      x8, [sp, #8]
+     000b0448  bl       #0x31f600
+     000b044c  ldr      w7, [sp, #4]
+     000b0450  mov      x1, x0
+     000b0454  ldr      x0, [sp, #8]
+     000b0458  ldur     w2, [x29, #-0x1c]
+     000b045c  ldr      w3, [sp, #0x20]
+     000b0460  ldur     w4, [x29, #-0x18]
+     000b0464  ldur     s0, [x29, #-8]
+     000b0468  fcvt     d0, s0
+     000b046c  ldur     s1, [x29, #-0xc]
+     000b0470  fcvt     d1, s1
+     000b0474  ldur     w9, [x29, #-0x14]
+     000b0478  ldur     w8, [x29, #-0x14]
+     000b047c  fmov     d4, xzr
+     000b0480  fmov     d2, d4
+     000b0484  fmov     d3, d4
+     000b0488  and      w5, w9, #0xff
+     000b048c  and      w6, w8, #0xff
+ >>> 000b0490  bl       #0x31ef04
+     000b0494  str      x0, [sp, #0x18]
+     000b0498  ldr      x0, [sp, #0x18]
+     000b049c  mov      w1, #0x14
+     000b04a0  movk     w1, #0xb, lsl #16
+     000b04a4  adrp     x8, #0x339000
+     000b04a8  ldr      d0, [x8, #8]
+     000b04ac  str      d0, [sp, #0x10]
+     000b04b0  bl       #0x31ef10
+     000b04b4  ldr      d0, [sp, #0x10]
+     000b04b8  ldr      x0, [sp, #0x18]
+     000b04bc  mov      w1, #0x15
+     000b04c0  movk     w1, #0xb, lsl #16
+     000b04c4  bl       #0x31ef10
+     000b04c8  adrp     x8, #0x3e0000
+     000b04cc  ldr      x0, [x8, #0xf98]
+     000b04d0  ldr      x1, [sp, #0x18]
+     000b04d4  bl       #0x31eeec
+     000b04d8  adrp     x8, #0x3e0000
+     000b04dc  ldr      x8, [x8, #0xfa0]
+     000b04e0  cbz      x8, #0xb0504
+     000b04e4  b        #0xb04e8
+     000b04e8  adrp     x8, #0x3e0000
+     000b04ec  ldr      x0, [x8, #0xfa0]
+     000b04f0  ldr      x1, [sp, #0x18]
+
+======== IOHIDEventSetFloatValue 调用点 0xb04b0（前60后25条）========
+     000b03c0  adrp     x2, #0x398000
+     000b03c4  ldr      x2, [x2, #0x218]
+     000b03c8  bl       #0x31ed18
+     000b03cc  adrp     x8, #0x3e0000
+     000b03d0  str      x0, [x8, #0xfa0]
+     000b03d4  b        #0xb03d8
+     000b03d8  ldp      x29, x30, [sp, #0x10]
+     000b03dc  add      sp, sp, #0x20
+     000b03e0  ret      
+     000b03e4  sub      sp, sp, #0x50
+     000b03e8  stp      x29, x30, [sp, #0x40]
+     000b03ec  add      x29, sp, #0x40
+     000b03f0  stur     w0, [x29, #-4]
+     000b03f4  stur     s0, [x29, #-8]
+     000b03f8  stur     s1, [x29, #-0xc]
+     000b03fc  stur     w1, [x29, #-0x10]
+     000b0400  ldur     w8, [x29, #-4]
+     000b0404  mov      w9, #0
+     000b0408  str      w9, [sp, #4]
+     000b040c  subs     w8, w8, #0
+     000b0410  cset     w8, ne
+     000b0414  stur     w8, [x29, #-0x14]
+     000b0418  mov      w8, #7
+     000b041c  stur     w8, [x29, #-0x18]
+     000b0420  ldur     w8, [x29, #-0x10]
+     000b0424  add      w8, w8, #1
+     000b0428  stur     w8, [x29, #-0x1c]
+     000b042c  ldur     w8, [x29, #-0x10]
+     000b0430  add      w8, w8, #1
+     000b0434  str      w8, [sp, #0x20]
+     000b0438  adrp     x8, #0x398000
+     000b043c  ldr      x8, [x8, #0x210]
+     000b0440  ldr      x8, [x8]
+     000b0444  str      x8, [sp, #8]
+     000b0448  bl       #0x31f600
+     000b044c  ldr      w7, [sp, #4]
+     000b0450  mov      x1, x0
+     000b0454  ldr      x0, [sp, #8]
+     000b0458  ldur     w2, [x29, #-0x1c]
+     000b045c  ldr      w3, [sp, #0x20]
+     000b0460  ldur     w4, [x29, #-0x18]
+     000b0464  ldur     s0, [x29, #-8]
+     000b0468  fcvt     d0, s0
+     000b046c  ldur     s1, [x29, #-0xc]
+     000b0470  fcvt     d1, s1
+     000b0474  ldur     w9, [x29, #-0x14]
+     000b0478  ldur     w8, [x29, #-0x14]
+     000b047c  fmov     d4, xzr
+     000b0480  fmov     d2, d4
+     000b0484  fmov     d3, d4
+     000b0488  and      w5, w9, #0xff
+     000b048c  and      w6, w8, #0xff
+     000b0490  bl       #0x31ef04
+     000b0494  str      x0, [sp, #0x18]
+     000b0498  ldr      x0, [sp, #0x18]
+     000b049c  mov      w1, #0x14
+     000b04a0  movk     w1, #0xb, lsl #16
+     000b04a4  adrp     x8, #0x339000
+     000b04a8  ldr      d0, [x8, #8]
+     000b04ac  str      d0, [sp, #0x10]
+ >>> 000b04b0  bl       #0x31ef10
+     000b04b4  ldr      d0, [sp, #0x10]
+     000b04b8  ldr      x0, [sp, #0x18]
+     000b04bc  mov      w1, #0x15
+     000b04c0  movk     w1, #0xb, lsl #16
+     000b04c4  bl       #0x31ef10
+     000b04c8  adrp     x8, #0x3e0000
+     000b04cc  ldr      x0, [x8, #0xf98]
+     000b04d0  ldr      x1, [sp, #0x18]
+     000b04d4  bl       #0x31eeec
+     000b04d8  adrp     x8, #0x3e0000
+     000b04dc  ldr      x8, [x8, #0xfa0]
+     000b04e0  cbz      x8, #0xb0504
+     000b04e4  b        #0xb04e8
+     000b04e8  adrp     x8, #0x3e0000
+     000b04ec  ldr      x0, [x8, #0xfa0]
+     000b04f0  ldr      x1, [sp, #0x18]
+     000b04f4  bl       #0x31ed0c
+     000b04f8  ldr      x0, [sp, #0x18]
+     000b04fc  bl       #0x31ed24
+     000b0500  b        #0xb0504
+     000b0504  ldp      x29, x30, [sp, #0x40]
+     000b0508  add      sp, sp, #0x50
+     000b050c  ret      
+     000b0510  sub      sp, sp, #0x30
+
+======== IOHIDEventAppendEvent 调用点 0xb04d4（前60后25条）========
+     000b03e4  sub      sp, sp, #0x50
+     000b03e8  stp      x29, x30, [sp, #0x40]
+     000b03ec  add      x29, sp, #0x40
+     000b03f0  stur     w0, [x29, #-4]
+     000b03f4  stur     s0, [x29, #-8]
+     000b03f8  stur     s1, [x29, #-0xc]
+     000b03fc  stur     w1, [x29, #-0x10]
+     000b0400  ldur     w8, [x29, #-4]
+     000b0404  mov      w9, #0
+     000b0408  str      w9, [sp, #4]
+     000b040c  subs     w8, w8, #0
+     000b0410  cset     w8, ne
+     000b0414  stur     w8, [x29, #-0x14]
+     000b0418  mov      w8, #7
+     000b041c  stur     w8, [x29, #-0x18]
+     000b0420  ldur     w8, [x29, #-0x10]
+     000b0424  add      w8, w8, #1
+     000b0428  stur     w8, [x29, #-0x1c]
+     000b042c  ldur     w8, [x29, #-0x10]
+     000b0430  add      w8, w8, #1
+     000b0434  str      w8, [sp, #0x20]
+     000b0438  adrp     x8, #0x398000
+     000b043c  ldr      x8, [x8, #0x210]
+     000b0440  ldr      x8, [x8]
+     000b0444  str      x8, [sp, #8]
+     000b0448  bl       #0x31f600
+     000b044c  ldr      w7, [sp, #4]
+     000b0450  mov      x1, x0
+     000b0454  ldr      x0, [sp, #8]
+     000b0458  ldur     w2, [x29, #-0x1c]
+     000b045c  ldr      w3, [sp, #0x20]
+     000b0460  ldur     w4, [x29, #-0x18]
+     000b0464  ldur     s0, [x29, #-8]
+     000b0468  fcvt     d0, s0
+     000b046c  ldur     s1, [x29, #-0xc]
+     000b0470  fcvt     d1, s1
+     000b0474  ldur     w9, [x29, #-0x14]
+     000b0478  ldur     w8, [x29, #-0x14]
+     000b047c  fmov     d4, xzr
+     000b0480  fmov     d2, d4
+     000b0484  fmov     d3, d4
+     000b0488  and      w5, w9, #0xff
+     000b048c  and      w6, w8, #0xff
+     000b0490  bl       #0x31ef04
+     000b0494  str      x0, [sp, #0x18]
+     000b0498  ldr      x0, [sp, #0x18]
+     000b049c  mov      w1, #0x14
+     000b04a0  movk     w1, #0xb, lsl #16
+     000b04a4  adrp     x8, #0x339000
+     000b04a8  ldr      d0, [x8, #8]
+     000b04ac  str      d0, [sp, #0x10]
+     000b04b0  bl       #0x31ef10
+     000b04b4  ldr      d0, [sp, #0x10]
+     000b04b8  ldr      x0, [sp, #0x18]
+     000b04bc  mov      w1, #0x15
+     000b04c0  movk     w1, #0xb, lsl #16
+     000b04c4  bl       #0x31ef10
+     000b04c8  adrp     x8, #0x3e0000
+     000b04cc  ldr      x0, [x8, #0xf98]
+     000b04d0  ldr      x1, [sp, #0x18]
+ >>> 000b04d4  bl       #0x31eeec
+     000b04d8  adrp     x8, #0x3e0000
+     000b04dc  ldr      x8, [x8, #0xfa0]
+     000b04e0  cbz      x8, #0xb0504
+     000b04e4  b        #0xb04e8
+     000b04e8  adrp     x8, #0x3e0000
+     000b04ec  ldr      x0, [x8, #0xfa0]
+     000b04f0  ldr      x1, [sp, #0x18]
+     000b04f4  bl       #0x31ed0c
+     000b04f8  ldr      x0, [sp, #0x18]
+     000b04fc  bl       #0x31ed24
+     000b0500  b        #0xb0504
+     000b0504  ldp      x29, x30, [sp, #0x40]
+     000b0508  add      sp, sp, #0x50
+     000b050c  ret      
+     000b0510  sub      sp, sp, #0x30
+     000b0514  stp      x29, x30, [sp, #0x20]
+     000b0518  add      x29, sp, #0x20
+     000b051c  stur     w0, [x29, #-4]
+     000b0520  adrp     x8, #0x3e0000
+     000b0524  ldr      x8, [x8, #0xf98]
+     000b0528  cbnz     x8, #0xb0534
+     000b052c  b        #0xb0530
+     000b0530  b        #0xb05d4
+     000b0534  adrp     x8, #0x3e0000
+
+======== IOHIDEventSetIntegerValue 调用点 0xb054c（前60后25条）========
+     000b045c  ldr      w3, [sp, #0x20]
+     000b0460  ldur     w4, [x29, #-0x18]
+     000b0464  ldur     s0, [x29, #-8]
+     000b0468  fcvt     d0, s0
+     000b046c  ldur     s1, [x29, #-0xc]
+     000b0470  fcvt     d1, s1
+     000b0474  ldur     w9, [x29, #-0x14]
+     000b0478  ldur     w8, [x29, #-0x14]
+     000b047c  fmov     d4, xzr
+     000b0480  fmov     d2, d4
+     000b0484  fmov     d3, d4
+     000b0488  and      w5, w9, #0xff
+     000b048c  and      w6, w8, #0xff
+     000b0490  bl       #0x31ef04
+     000b0494  str      x0, [sp, #0x18]
+     000b0498  ldr      x0, [sp, #0x18]
+     000b049c  mov      w1, #0x14
+     000b04a0  movk     w1, #0xb, lsl #16
+     000b04a4  adrp     x8, #0x339000
+     000b04a8  ldr      d0, [x8, #8]
+     000b04ac  str      d0, [sp, #0x10]
+     000b04b0  bl       #0x31ef10
+     000b04b4  ldr      d0, [sp, #0x10]
+     000b04b8  ldr      x0, [sp, #0x18]
+     000b04bc  mov      w1, #0x15
+     000b04c0  movk     w1, #0xb, lsl #16
+     000b04c4  bl       #0x31ef10
+     000b04c8  adrp     x8, #0x3e0000
+     000b04cc  ldr      x0, [x8, #0xf98]
+     000b04d0  ldr      x1, [sp, #0x18]
+     000b04d4  bl       #0x31eeec
+     000b04d8  adrp     x8, #0x3e0000
+     000b04dc  ldr      x8, [x8, #0xfa0]
+     000b04e0  cbz      x8, #0xb0504
+     000b04e4  b        #0xb04e8
+     000b04e8  adrp     x8, #0x3e0000
+     000b04ec  ldr      x0, [x8, #0xfa0]
+     000b04f0  ldr      x1, [sp, #0x18]
+     000b04f4  bl       #0x31ed0c
+     000b04f8  ldr      x0, [sp, #0x18]
+     000b04fc  bl       #0x31ed24
+     000b0500  b        #0xb0504
+     000b0504  ldp      x29, x30, [sp, #0x40]
+     000b0508  add      sp, sp, #0x50
+     000b050c  ret      
+     000b0510  sub      sp, sp, #0x30
+     000b0514  stp      x29, x30, [sp, #0x20]
+     000b0518  add      x29, sp, #0x20
+     000b051c  stur     w0, [x29, #-4]
+     000b0520  adrp     x8, #0x3e0000
+     000b0524  ldr      x8, [x8, #0xf98]
+     000b0528  cbnz     x8, #0xb0534
+     000b052c  b        #0xb0530
+     000b0530  b        #0xb05d4
+     000b0534  adrp     x8, #0x3e0000
+     000b0538  str      x8, [sp, #0x10]
+     000b053c  ldr      x0, [x8, #0xf98]
+     000b0540  mov      w1, #0xd
+     000b0544  movk     w1, #0xb, lsl #16
+     000b0548  mov      w2, #0x23
+ >>> 000b054c  bl       #0x31ef1c
+     000b0550  ldr      x8, [sp, #0x10]
+     000b0554  ldr      x0, [x8, #0xf98]
+     000b0558  mov      w1, #0xe
+     000b055c  movk     w1, #0xb, lsl #16
+     000b0560  mov      w2, #1
+     000b0564  str      w2, [sp, #0xc]
+     000b0568  bl       #0x31ef1c
+     000b056c  ldr      w2, [sp, #0xc]
+     000b0570  ldr      x8, [sp, #0x10]
+     000b0574  ldr      x0, [x8, #0xf98]
+     000b0578  mov      w1, #0xf
+     000b057c  movk     w1, #0xb, lsl #16
+     000b0580  bl       #0x31ef1c
+     000b0584  ldr      x8, [sp, #0x10]
+     000b0588  ldr      x0, [x8, #0xf98]
+     000b058c  ldur     w1, [x29, #-4]
+     000b0590  bl       #0xb17f8
+     000b0594  ldr      x8, [sp, #0x10]
+     000b0598  ldr      x0, [x8, #0xf98]
+     000b059c  bl       #0x31ed24
+     000b05a0  ldr      x8, [sp, #0x10]
+     000b05a4  str      xzr, [x8, #0xf98]
+     000b05a8  adrp     x8, #0x3e0000
+     000b05ac  ldr      x8, [x8, #0xfa0]
+
+======== IOHIDEventSystemClientCreate 调用点 0xb1828（前60后25条）========
+     000b1738  str      x8, [sp]
+     000b173c  ldur     x8, [x29, #-0x18]
+     000b1740  ldr      w8, [x8, #0x18]
+     000b1744  str      w8, [sp, #0xc]
+     000b1748  sub      x0, x29, #0x28
+     000b174c  mov      x1, #0
+     000b1750  bl       #0x31f7ec
+     000b1754  ldr      x0, [sp]
+     000b1758  mov      w1, #8
+     000b175c  bl       #0x31efb8
+     000b1760  ldr      w0, [sp, #0xc]
+     000b1764  ldp      x29, x30, [sp, #0x80]
+     000b1768  add      sp, sp, #0x90
+     000b176c  ret      
+     000b1770  ldr      x0, [sp, #0x28]
+     000b1774  bl       #0x31efc4
+     000b1778  sub      sp, sp, #0x40
+     000b177c  stp      x29, x30, [sp, #0x30]
+     000b1780  add      x29, sp, #0x30
+     000b1784  str      x0, [sp, #8]
+     000b1788  mov      x8, x0
+     000b178c  stur     x8, [x29, #-8]
+     000b1790  stur     x0, [x29, #-0x10]
+     000b1794  adrp     x8, #0x3de000
+     000b1798  ldr      x0, [x8, #0xd00]
+     000b179c  bl       #0x3265e0
+     000b17a0  mov      x29, x29
+     000b17a4  bl       #0x31f7bc
+     000b17a8  ldr      x1, [sp]
+     000b17ac  add      x8, sp, #0x18
+     000b17b0  str      x8, [sp, #0x10]
+     000b17b4  str      x0, [sp, #0x18]
+     000b17b8  ldr      x0, [sp, #0x18]
+     000b17bc  bl       #0x326b00
+     000b17c0  ldr      x1, [sp]
+     000b17c4  ldr      x0, [sp, #0x18]
+     000b17c8  bl       #0x3261e0
+     000b17cc  ldr      x9, [sp, #8]
+     000b17d0  mov      x8, x0
+     000b17d4  ldr      x0, [sp, #0x10]
+     000b17d8  ldr      x9, [x9, #0x20]
+     000b17dc  ldr      x9, [x9, #8]
+     000b17e0  str      w8, [x9, #0x18]
+     000b17e4  mov      x1, #0
+     000b17e8  bl       #0x31f7ec
+     000b17ec  ldp      x29, x30, [sp, #0x30]
+     000b17f0  add      sp, sp, #0x40
+     000b17f4  ret      
+     000b17f8  sub      sp, sp, #0x40
+     000b17fc  stp      x29, x30, [sp, #0x30]
+     000b1800  add      x29, sp, #0x30
+     000b1804  stur     x0, [x29, #-8]
+     000b1808  stur     w1, [x29, #-0xc]
+     000b180c  adrp     x8, #0x3e0000
+     000b1810  ldr      x8, [x8, #0xfa8]
+     000b1814  cbnz     x8, #0xb1838
+     000b1818  b        #0xb181c
+     000b181c  adrp     x8, #0x398000
+     000b1820  ldr      x8, [x8, #0x210]
+     000b1824  ldr      x0, [x8]
+ >>> 000b1828  bl       #0x31ef34
+     000b182c  adrp     x8, #0x3e0000
+     000b1830  str      x0, [x8, #0xfa8]
+     000b1834  b        #0xb1838
+     000b1838  ldur     x8, [x29, #-8]
+     000b183c  cbz      x8, #0xb1910
+     000b1840  b        #0xb1844
+     000b1844  ldur     w8, [x29, #-0xc]
+     000b1848  cbz      w8, #0xb1910
+     000b184c  b        #0xb1850
+     000b1850  adrp     x8, #0x3e0000
+     000b1854  ldr      x8, [x8, #0xfb0]
+     000b1858  cbnz     x8, #0xb18a0
+     000b185c  b        #0xb1860
+     000b1860  adrp     x0, #0x34c000
+     000b1864  add      x0, x0, #0x4d3
+     000b1868  mov      w1, #2
+     000b186c  bl       #0x31f4e0
+     000b1870  str      x0, [sp, #0x18]
+     000b1874  ldr      x8, [sp, #0x18]
+     000b1878  cbz      x8, #0xb189c
+     000b187c  b        #0xb1880
+     000b1880  ldr      x0, [sp, #0x18]
+     000b1884  adrp     x1, #0x34c000
+     000b1888  add      x1, x1, #0x523
+
+======== IOHIDEventSetSenderID 调用点 0xb1940（前60后25条）========
+     000b1850  adrp     x8, #0x3e0000
+     000b1854  ldr      x8, [x8, #0xfb0]
+     000b1858  cbnz     x8, #0xb18a0
+     000b185c  b        #0xb1860
+     000b1860  adrp     x0, #0x34c000
+     000b1864  add      x0, x0, #0x4d3
+     000b1868  mov      w1, #2
+     000b186c  bl       #0x31f4e0
+     000b1870  str      x0, [sp, #0x18]
+     000b1874  ldr      x8, [sp, #0x18]
+     000b1878  cbz      x8, #0xb189c
+     000b187c  b        #0xb1880
+     000b1880  ldr      x0, [sp, #0x18]
+     000b1884  adrp     x1, #0x34c000
+     000b1888  add      x1, x1, #0x523
+     000b188c  bl       #0x31f4ec
+     000b1890  adrp     x8, #0x3e0000
+     000b1894  str      x0, [x8, #0xfb0]
+     000b1898  b        #0xb189c
+     000b189c  b        #0xb18a0
+     000b18a0  adrp     x8, #0x3e0000
+     000b18a4  ldr      x8, [x8, #0xfb0]
+     000b18a8  cbz      x8, #0xb190c
+     000b18ac  b        #0xb18b0
+     000b18b0  adrp     x8, #0x3e0000
+     000b18b4  ldr      x8, [x8, #0xfb0]
+     000b18b8  ldur     x0, [x29, #-8]
+     000b18bc  ldur     w1, [x29, #-0xc]
+     000b18c0  mov      w3, #0
+     000b18c4  mov      x2, x3
+     000b18c8  mov      x4, #0
+     000b18cc  fmov     d0, xzr
+     000b18d0  fmov     s1, wzr
+     000b18d4  blr      x8
+     000b18d8  ldr      x1, [sp, #8]
+     000b18dc  adrp     x8, #0x3de000
+     000b18e0  ldr      x0, [x8, #0xd58]
+     000b18e4  bl       #0x325860
+     000b18e8  mov      x29, x29
+     000b18ec  bl       #0x31f7bc
+     000b18f0  ldr      x1, [sp, #8]
+     000b18f4  str      x0, [sp, #0x10]
+     000b18f8  ldur     x2, [x29, #-8]
+     000b18fc  bl       #0x320760
+     000b1900  ldr      x0, [sp, #0x10]
+     000b1904  bl       #0x31f78c
+     000b1908  b        #0xb190c
+     000b190c  b        #0xb1910
+     000b1910  ldur     x8, [x29, #-8]
+     000b1914  cbz      x8, #0xb1958
+     000b1918  b        #0xb191c
+     000b191c  adrp     x8, #0x3e0000
+     000b1920  ldr      x8, [x8, #0xfa8]
+     000b1924  cbz      x8, #0xb1958
+     000b1928  b        #0xb192c
+     000b192c  ldur     x0, [x29, #-8]
+     000b1930  mov      x1, #0xece5
+     000b1934  movk     x1, #0xeeff, lsl #16
+     000b1938  movk     x1, #0xcedb, lsl #32
+     000b193c  movk     x1, #0xdefa, lsl #48
+ >>> 000b1940  bl       #0x31ef28
+     000b1944  adrp     x8, #0x3e0000
+     000b1948  ldr      x0, [x8, #0xfa8]
+     000b194c  ldur     x1, [x29, #-8]
+     000b1950  bl       #0x31ef40
+     000b1954  b        #0xb1958
+     000b1958  ldp      x29, x30, [sp, #0x30]
+     000b195c  add      sp, sp, #0x40
+     000b1960  ret      
+     000b1964  sub      sp, sp, #0x30
+     000b1968  stp      x29, x30, [sp, #0x20]
+     000b196c  add      x29, sp, #0x20
+     000b1970  str      x0, [sp, #8]
+     000b1974  str      x1, [sp]
+     000b1978  adrp     x8, #0x3e0000
+     000b197c  add      x8, x8, #0xfc0
+     000b1980  stur     x8, [x29, #-8]
+     000b1984  add      x0, sp, #0x10
+     000b1988  str      xzr, [sp, #0x10]
+     000b198c  adrp     x1, #0x3b1000
+     000b1990  add      x1, x1, #0x270
+     000b1994  bl       #0x31f7ec
+     000b1998  ldur     x8, [x29, #-8]
+     000b199c  ldr      x8, [x8]
+     000b19a0  adds     x8, x8, #1
+
+======== IOHIDEventSystemClientDispatchEvent 调用点 0xb1950（前60后25条）========
+     000b1860  adrp     x0, #0x34c000
+     000b1864  add      x0, x0, #0x4d3
+     000b1868  mov      w1, #2
+     000b186c  bl       #0x31f4e0
+     000b1870  str      x0, [sp, #0x18]
+     000b1874  ldr      x8, [sp, #0x18]
+     000b1878  cbz      x8, #0xb189c
+     000b187c  b        #0xb1880
+     000b1880  ldr      x0, [sp, #0x18]
+     000b1884  adrp     x1, #0x34c000
+     000b1888  add      x1, x1, #0x523
+     000b188c  bl       #0x31f4ec
+     000b1890  adrp     x8, #0x3e0000
+     000b1894  str      x0, [x8, #0xfb0]
+     000b1898  b        #0xb189c
+     000b189c  b        #0xb18a0
+     000b18a0  adrp     x8, #0x3e0000
+     000b18a4  ldr      x8, [x8, #0xfb0]
+     000b18a8  cbz      x8, #0xb190c
+     000b18ac  b        #0xb18b0
+     000b18b0  adrp     x8, #0x3e0000
+     000b18b4  ldr      x8, [x8, #0xfb0]
+     000b18b8  ldur     x0, [x29, #-8]
+     000b18bc  ldur     w1, [x29, #-0xc]
+     000b18c0  mov      w3, #0
+     000b18c4  mov      x2, x3
+     000b18c8  mov      x4, #0
+     000b18cc  fmov     d0, xzr
+     000b18d0  fmov     s1, wzr
+     000b18d4  blr      x8
+     000b18d8  ldr      x1, [sp, #8]
+     000b18dc  adrp     x8, #0x3de000
+     000b18e0  ldr      x0, [x8, #0xd58]
+     000b18e4  bl       #0x325860
+     000b18e8  mov      x29, x29
+     000b18ec  bl       #0x31f7bc
+     000b18f0  ldr      x1, [sp, #8]
+     000b18f4  str      x0, [sp, #0x10]
+     000b18f8  ldur     x2, [x29, #-8]
+     000b18fc  bl       #0x320760
+     000b1900  ldr      x0, [sp, #0x10]
+     000b1904  bl       #0x31f78c
+     000b1908  b        #0xb190c
+     000b190c  b        #0xb1910
+     000b1910  ldur     x8, [x29, #-8]
+     000b1914  cbz      x8, #0xb1958
+     000b1918  b        #0xb191c
+     000b191c  adrp     x8, #0x3e0000
+     000b1920  ldr      x8, [x8, #0xfa8]
+     000b1924  cbz      x8, #0xb1958
+     000b1928  b        #0xb192c
+     000b192c  ldur     x0, [x29, #-8]
+     000b1930  mov      x1, #0xece5
+     000b1934  movk     x1, #0xeeff, lsl #16
+     000b1938  movk     x1, #0xcedb, lsl #32
+     000b193c  movk     x1, #0xdefa, lsl #48
+     000b1940  bl       #0x31ef28
+     000b1944  adrp     x8, #0x3e0000
+     000b1948  ldr      x0, [x8, #0xfa8]
+     000b194c  ldur     x1, [x29, #-8]
+ >>> 000b1950  bl       #0x31ef40
+     000b1954  b        #0xb1958
+     000b1958  ldp      x29, x30, [sp, #0x30]
+     000b195c  add      sp, sp, #0x40
+     000b1960  ret      
+     000b1964  sub      sp, sp, #0x30
+     000b1968  stp      x29, x30, [sp, #0x20]
+     000b196c  add      x29, sp, #0x20
+     000b1970  str      x0, [sp, #8]
+     000b1974  str      x1, [sp]
+     000b1978  adrp     x8, #0x3e0000
+     000b197c  add      x8, x8, #0xfc0
+     000b1980  stur     x8, [x29, #-8]
+     000b1984  add      x0, sp, #0x10
+     000b1988  str      xzr, [sp, #0x10]
+     000b198c  adrp     x1, #0x3b1000
+     000b1990  add      x1, x1, #0x270
+     000b1994  bl       #0x31f7ec
+     000b1998  ldur     x8, [x29, #-8]
+     000b199c  ldr      x8, [x8]
+     000b19a0  adds     x8, x8, #1
+     000b19a4  b.eq     #0xb19bc
+     000b19a8  b        #0xb19ac
+     000b19ac  ldur     x0, [x29, #-8]
+     000b19b0  ldr      x1, [sp, #0x10]

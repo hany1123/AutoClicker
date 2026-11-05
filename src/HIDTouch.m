@@ -43,23 +43,25 @@
 typedef CFTypeRef ACHIDEventRef;
 typedef CFTypeRef ACHIDClientRef;
 
-// iOS 13~16 真实 ABI（对照社区验证过的 SimulateTouch 实现，GitHub discussion #127485）：
+// 真实 ABI（直接逆向原版「老贝贝连点器」v5.0 的反汇编确认，arm64）：
 // IOHIDEventRef IOHIDEventCreateDigitizerEvent(CFAllocatorRef, uint64_t timeStamp,
 //     uint32_t transducerType, uint32_t index, uint32_t identity,
 //     uint32_t eventMask, uint32_t buttonMask,
-//     float x, y, z, tipPressure, barrelPressure, twist,
-//     Boolean range, Boolean touch);         —— 共 15 个参数
+//     double x, y, z, tipPressure, barrelPressure, twist,
+//     Boolean range, Boolean touch);         —— 共 15 参，浮点全是 double(IOHIDFloat=CGFloat)
+// 原版汇编：w2=0x23(Hand) w3=0 w4=0 w5=2(Touch) w6=0 d0-d5=0 w7=0(range) [sp]=1(touch)
 typedef ACHIDEventRef (*ACCreateDigitizerFn)(CFAllocatorRef, uint64_t,
     uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
-    float, float, float, float, float, float,
+    double, double, double, double, double, double,
     uint8_t, uint8_t);
 // IOHIDEventRef IOHIDEventCreateDigitizerFingerEvent(CFAllocatorRef, uint64_t timeStamp,
 //     uint32_t index, uint32_t identity, uint32_t eventMask,
-//     float x, y, z, tipPressure, twist,
-//     Boolean range, Boolean touch, uint32_t options);   —— 共 13 个参数
+//     double x, y, z, tipPressure, twist,
+//     Boolean range, Boolean touch, uint32_t options);   —— 共 13 参
+// 原版汇编：w2=w3=slot+1 w4=7(固定全掩码) d0=x d1=y d2=0 d3=0(tip) d4=0(twist) w5=w6=isTouch w7=0
 typedef ACHIDEventRef (*ACCreateFingerFn)(CFAllocatorRef, uint64_t,
     uint32_t, uint32_t, uint32_t,
-    float, float, float, float, float,
+    double, double, double, double, double,
     uint8_t, uint8_t, uint32_t);
 typedef void  (*ACAppendEventFn)(ACHIDEventRef, ACHIDEventRef);
 typedef void  (*ACSetFloatFn)(ACHIDEventRef, uint32_t, float);
@@ -70,25 +72,28 @@ typedef void  (*ACDispatchFn)(ACHIDClientRef, ACHIDEventRef);
 // void BKSHIDEventSetDigitizerInfo(IOHIDEventRef event, uint32_t contextID,
 //     uint8_t systemGestureisTouching, uint8_t isSystemGestureStateChangeEvent,
 //     CFStringRef displayUUID, CFTimeInterval initialTouchTimestamp, float maxForce);
-// —— 共 7 个参数（CFTimeInterval=double 走浮点寄存器，maxForce=float）
+// —— 共 7 参（原版汇编：d0=0 double, s1=0 float）
 typedef void  (*ACBKSDigitizerInfoFn)(ACHIDEventRef, uint32_t, uint8_t, uint8_t, void *, double, float);
 
-// —— IOHIDEventFieldDigitizer 枚举值（IOHIDEventTypes.h 泄露头，X=0x30000 起步顺延）——
-#define kACFieldTiltX               0x30007
-#define kACFieldTiltY               0x30008
-#define kACFieldAltitude            0x30009
-#define kACFieldMajorRadius         0x3000b
-#define kACFieldIsDisplayIntegrated 0x30016
+// —— IOHIDEventFieldDigitizer 枚举值（digitizer 页 = 0xb，从原版反汇编的 movk #0xb 直接确认）——
+#define kACFieldDigitizerType3      0xb000d   // 原版设 0x23（Hand transducer 标识）
+#define kACFieldDigitizerType4      0xb000e   // 原版设 1
+#define kACFieldDigitizerType5      0xb000f   // 原版设 1
+#define kACFieldMajorRadius         0xb0014   // 原版设 0.04
+#define kACFieldMinorRadius         0xb0015   // 原版设 0.04
+#define kACFieldIsDisplayIntegrated 0xb0019   // 原版设 1（创建 parent 后立刻设）
 
-// kIOHIDDigitizerTransducerTypeHand —— 父事件用手型容器（社区验证实现同款）
-#define kACTransducerTypeHand       2
+// kIOHIDDigitizerTransducerTypeHand = 0x23（原版 mov w2, #0x23 直接确认）
+#define kACTransducerTypeHand       0x23
 
-// digitizer eventMask
+// digitizer eventMask（原版 finger 固定用 7 = Range|Touch|Position）
 #define kACDigitizerEventRange    (1u << 0)
 #define kACDigitizerEventTouch    (1u << 1)
 #define kACDigitizerEventPosition (1u << 2)
+#define kACDigitizerEventMaskAll  (kACDigitizerEventRange | kACDigitizerEventTouch | kACDigitizerEventPosition)
 
-static const uint64_t kACSenderID = 0x8000000817319375ULL;
+// 原版硬编码 senderID（汇编 movk 组合 0xdefa:0xcedb:0xeeff:0xece5）
+static const uint64_t kACSenderID = 0xdefacedbeeffece5ULL;
 
 @interface HIDTouch () {
     ACCreateDigitizerFn _createDigitizer;
@@ -257,47 +262,78 @@ static const uint64_t kACSenderID = 0x8000000817319375ULL;
     });
 }
 
-#pragma mark - 公共：构造 IOHIDEvent（通道 1/2 共用）
+#pragma mark - 公共：构造 IOHIDEvent（逐字节复刻原版 v5.0 的反汇编实现）
+
+// 原版相位映射：down=1, move=2, up=0（isTouch = 相位 != 0）
+static inline int ACRawTypeForPhase(ACTouchPhase phase) {
+    switch (phase) {
+        case ACTouchPhaseBegan: return 1;
+        case ACTouchPhaseMoved: return 2;
+        default:                return 0;   // ended
+    }
+}
 
 - (ACHIDEventRef)buildDigitizerEvent:(ACTouchPhase)phase point:(CGPoint)point
                                scale:(CGFloat)s touchID:(NSUInteger)tid
                           senderID:(BOOL)useSender {
     uint64_t ts = mach_absolute_time();
-    float x = (float)(point.x * s), y = (float)(point.y * s);
-    BOOL touching = (phase != ACTouchPhaseEnded);
+    double x = (double)(point.x * s), y = (double)(point.y * s);
+    int rawType = ACRawTypeForPhase(phase);
+    BOOL touching = (rawType != 0);
+    // 原版 finger 槽位 1~9（index=identity=槽位+1）
+    uint32_t slot = (uint32_t)(tid % 8) + 1;
 
-    // 事件掩码：按下/抬起 = Touch|Range，移动 = Position（社区验证实现同款）
-    uint32_t mask = (phase == ACTouchPhaseMoved)
-                    ? kACDigitizerEventPosition
-                    : (kACDigitizerEventTouch | kACDigitizerEventRange);
-
-    // 父事件：手型容器（transducerType=Hand, eventMask=Touch, range=1, touch=0）
+    // 父事件（手型容器）：transducerType=0x23, index=0, identity=0,
+    // eventMask=Touch(2), buttonMask=0, 坐标压力全 0, range=0, touch=1
     ACHIDEventRef parent = _createDigitizer(kCFAllocatorDefault, ts,
         kACTransducerTypeHand, 0, 0, kACDigitizerEventTouch, 0,
-        0.f, 0.f, 0.f, 0.f, 0.f, 0.f,
-        (uint8_t)1, (uint8_t)0);
+        0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+        (uint8_t)0, (uint8_t)1);
     if (!parent) return NULL;
 
     if (_setInt) {
-        // 关键：声明为屏幕集成触摸（不设这个系统会把事件当外接数字屏直接丢弃）
-        _setInt(parent, kACFieldIsDisplayIntegrated, 1);
-        _setInt(parent, kACFieldTiltX, kACTransducerTypeHand);
-        _setInt(parent, kACFieldTiltY, 1);
-        _setInt(parent, kACFieldAltitude, 1);
+        // 原版创建 parent 后立即设置的 4 个字段（digitizer 页 0xb）
+        _setInt(parent, kACFieldIsDisplayIntegrated, 1);   // 屏幕集成触摸（缺了必被丢）
+        _setInt(parent, kACFieldDigitizerType3, kACTransducerTypeHand);
+        _setInt(parent, kACFieldDigitizerType4, 1);
+        _setInt(parent, kACFieldDigitizerType5, 1);
     }
 
-    // 子 finger 事件：index=1, identity=3（社区验证实现同款，连续点击=同一根手指）
+    // 子 finger 事件：index=identity=slot, eventMask=7 固定全掩码,
+    // x/y, z=0, tipPressure=0, twist=0, range=touch=isTouch, options=0
     ACHIDEventRef finger = _createFinger(kCFAllocatorDefault, ts,
-        1, 3, mask,
-        x, y, 0.f, 0.f, 0.f,
+        slot, slot, kACDigitizerEventMaskAll,
+        x, y, 0.0, 0.0, 0.0,
         (uint8_t)touching, (uint8_t)touching, 0);
     if (finger) {
-        if (_setFloat) _setFloat(finger, kACFieldMajorRadius, 0.04f);
+        if (_setFloat) {
+            _setFloat(finger, kACFieldMajorRadius, 0.04f);   // 原版常量 0.04
+            _setFloat(finger, kACFieldMinorRadius, 0.04f);
+        }
         _appendEvent(parent, finger);
         CFRelease(finger);
     }
     if (useSender && _setSender) _setSender(parent, kACSenderID);
     return parent;
+}
+
+// 原版 sendEvent(event, contextId) 的完整复刻：
+//   contextId != 0（按下/移动）：BKSHIDEventSetDigitizerInfo 绑窗口 → _enqueueHIDEvent: 入队
+//   之后一律：SetSenderID(0xdefacedbeeffece5) → IOHIDEventSystemClientDispatchEvent
+- (void)dispatchHIDEvent:(ACHIDEventRef)parent phase:(ACTouchPhase)phase {
+    uint32_t contextId = 0;
+    if (phase != ACTouchPhaseEnded) {
+        UIWindow *w = [self hostWindowForInjection];
+        if (w && [w respondsToSelector:@selector(_contextId)]) {
+            contextId = (uint32_t)[(id)w _contextId];
+        }
+    }
+    if (contextId != 0) {
+        if (_bksInfo) _bksInfo(parent, contextId, 0, 0, NULL, 0.0, 0.f);
+        [(id)[self _app] _enqueueHIDEvent:parent];
+    }
+    if (_setSender) _setSender(parent, kACSenderID);
+    if (_dispatch && _client) _dispatch(_client, parent);
 }
 
 #pragma mark - 通道 1：IOHIDEventSystemClient 系统派发
@@ -311,37 +347,22 @@ static const uint64_t kACSenderID = 0x8000000817319375ULL;
                                                scale:self.coordinateScale touchID:tid
                                             senderID:YES];
     if (!parent) return;
-    UIWindow *w = [self hostWindowForInjection];
-    uint32_t contextId = (w && [w respondsToSelector:@selector(_contextId)])
-                         ? (uint32_t)[(id)w _contextId] : 0;
-    if (_bksInfo) _bksInfo(parent, contextId, 0, 0, NULL, 0.0, 0.f);
-    _dispatch(_client, parent);
+    [self dispatchHIDEvent:parent phase:phase];
     CFRelease(parent);
 }
 
-#pragma mark - 通道 2：HID 事件入队（原版同款，推荐）
+#pragma mark - 通道 2：HID 入队 + 派发（原版同款，推荐）
 
 - (void)sendHIDEnqueuePhase:(ACTouchPhase)phase point:(CGPoint)point touchID:(NSUInteger)tid {
     if (![self hidEnqueueAvailable]) {
         [self sendInProcessPhase:phase point:point touchID:tid];
         return;
     }
-    UIWindow *w = [self hostWindowForInjection];
-    uint32_t contextId = 0;
-    if (w && [w respondsToSelector:@selector(_contextId)]) {
-        contextId = (uint32_t)[(id)w _contextId];
-    }
     ACHIDEventRef parent = [self buildDigitizerEvent:phase point:point
                                                scale:self.coordinateScale touchID:tid
                                             senderID:YES];
     if (!parent) return;
-    // 参考实现（SimulateTouch 社区验证版）两条投递路径都走：
-    // ① BKSHIDEventSetDigitizerInfo 绑定宿主窗口 contextId
-    // ② _enqueueHIDEvent: 入队（进程内，无权限要求）
-    // ③ IOHIDEventSystemClientDispatchEvent 系统派发（有权限时全局生效，无权限时静默失败）
-    if (_bksInfo) _bksInfo(parent, contextId, 0, 0, NULL, 0.0, 0.f);
-    [(id)[self _app] _enqueueHIDEvent:parent];
-    if (_dispatch && _client) _dispatch(_client, parent);
+    [self dispatchHIDEvent:parent phase:phase];
     CFRelease(parent);
 }
 
