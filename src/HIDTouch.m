@@ -43,23 +43,24 @@
 typedef CFTypeRef ACHIDEventRef;
 typedef CFTypeRef ACHIDClientRef;
 
-// IOHIDEventCreateDigitizerEvent 的真实 ABI（IOKit 私有头 IOHIDEventTypes.h，iOS 13~16 一致）：
+// iOS 13~16 真实 ABI（对照社区验证过的 SimulateTouch 实现，GitHub discussion #127485）：
 // IOHIDEventRef IOHIDEventCreateDigitizerEvent(CFAllocatorRef, uint64_t timeStamp,
-//     uint32_t index, uint32_t identity, uint32_t eventMask, uint32_t buttonMask,
-//     float x, float y, float z, float tipPressure, float barrelPressure,
-//     Boolean range, Boolean touch);          —— 共 13 个参数
+//     uint32_t transducerType, uint32_t index, uint32_t identity,
+//     uint32_t eventMask, uint32_t buttonMask,
+//     float x, y, z, tipPressure, barrelPressure, twist,
+//     Boolean range, Boolean touch);         —— 共 15 个参数
 typedef ACHIDEventRef (*ACCreateDigitizerFn)(CFAllocatorRef, uint64_t,
-    uint32_t, uint32_t, uint32_t, uint32_t,
-    float, float, float, float, float,
+    uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
+    float, float, float, float, float, float,
     uint8_t, uint8_t);
 // IOHIDEventRef IOHIDEventCreateDigitizerFingerEvent(CFAllocatorRef, uint64_t timeStamp,
 //     uint32_t index, uint32_t identity, uint32_t eventMask,
-//     float x, float y, float z, float tipPressure, float twist,
-//     Boolean range, Boolean touch);          —— 共 12 个参数
+//     float x, y, z, tipPressure, twist,
+//     Boolean range, Boolean touch, uint32_t options);   —— 共 13 个参数
 typedef ACHIDEventRef (*ACCreateFingerFn)(CFAllocatorRef, uint64_t,
     uint32_t, uint32_t, uint32_t,
     float, float, float, float, float,
-    uint8_t, uint8_t);
+    uint8_t, uint8_t, uint32_t);
 typedef void  (*ACAppendEventFn)(ACHIDEventRef, ACHIDEventRef);
 typedef void  (*ACSetFloatFn)(ACHIDEventRef, uint32_t, float);
 typedef void  (*ACSetIntFn)(ACHIDEventRef, uint32_t, uint32_t);
@@ -72,12 +73,15 @@ typedef void  (*ACDispatchFn)(ACHIDClientRef, ACHIDEventRef);
 // —— 共 7 个参数（CFTimeInterval=double 走浮点寄存器，maxForce=float）
 typedef void  (*ACBKSDigitizerInfoFn)(ACHIDEventRef, uint32_t, uint8_t, uint8_t, void *, double, float);
 
-// IOHIDEventFieldDigitizer*（IOHIDEventTypes.h）
-#define kACFieldDigitizerX       0x30000
-#define kACFieldDigitizerY       0x30001
-#define kACFieldDigitizerTouch   0x30010
-#define kACFieldDigitizerRange   0x30011
-#define kACFieldDigitizerPressure 0x30003
+// —— IOHIDEventFieldDigitizer 枚举值（IOHIDEventTypes.h 泄露头，X=0x30000 起步顺延）——
+#define kACFieldTiltX               0x30007
+#define kACFieldTiltY               0x30008
+#define kACFieldAltitude            0x30009
+#define kACFieldMajorRadius         0x3000b
+#define kACFieldIsDisplayIntegrated 0x30016
+
+// kIOHIDDigitizerTransducerTypeHand —— 父事件用手型容器（社区验证实现同款）
+#define kACTransducerTypeHand       2
 
 // digitizer eventMask
 #define kACDigitizerEventRange    (1u << 0)
@@ -261,25 +265,34 @@ static const uint64_t kACSenderID = 0x8000000817319375ULL;
     uint64_t ts = mach_absolute_time();
     float x = (float)(point.x * s), y = (float)(point.y * s);
     BOOL touching = (phase != ACTouchPhaseEnded);
-    uint32_t mask = kACDigitizerEventPosition | kACDigitizerEventRange |
-                    (touching ? kACDigitizerEventTouch : 0);
 
-    // 父 digitizer 事件：index=0, identity=tid, buttonMask=0, tipPressure=触摸时1.0
+    // 事件掩码：按下/抬起 = Touch|Range，移动 = Position（社区验证实现同款）
+    uint32_t mask = (phase == ACTouchPhaseMoved)
+                    ? kACDigitizerEventPosition
+                    : (kACDigitizerEventTouch | kACDigitizerEventRange);
+
+    // 父事件：手型容器（transducerType=Hand, eventMask=Touch, range=1, touch=0）
     ACHIDEventRef parent = _createDigitizer(kCFAllocatorDefault, ts,
-        0, (uint32_t)tid, mask, 0,
-        x, y, 0.f, (touching ? 1.f : 0.f), 0.f,
-        (uint8_t)1, (uint8_t)touching);
+        kACTransducerTypeHand, 0, 0, kACDigitizerEventTouch, 0,
+        0.f, 0.f, 0.f, 0.f, 0.f, 0.f,
+        (uint8_t)1, (uint8_t)0);
     if (!parent) return NULL;
 
-    // 子 finger 事件：index=0, identity=tid, twist=0
+    if (_setInt) {
+        // 关键：声明为屏幕集成触摸（不设这个系统会把事件当外接数字屏直接丢弃）
+        _setInt(parent, kACFieldIsDisplayIntegrated, 1);
+        _setInt(parent, kACFieldTiltX, kACTransducerTypeHand);
+        _setInt(parent, kACFieldTiltY, 1);
+        _setInt(parent, kACFieldAltitude, 1);
+    }
+
+    // 子 finger 事件：index=1, identity=3（社区验证实现同款，连续点击=同一根手指）
     ACHIDEventRef finger = _createFinger(kCFAllocatorDefault, ts,
-        0, (uint32_t)tid, mask,
-        x, y, 0.f, (touching ? 0.3f : 0.f), 0.f,
-        (uint8_t)1, (uint8_t)touching);
+        1, 3, mask,
+        x, y, 0.f, 0.f, 0.f,
+        (uint8_t)touching, (uint8_t)touching, 0);
     if (finger) {
-        // 注意：不要再用 IOHIDEventSetFloatValue/SetIntegerValue 手写字段——
-        // 构造函数参数已带全 x/y/pressure/range/touch，字段枚举值在各 iOS 版本有差异，
-        // 手写容易写错字段反而污染事件（0x30003 是 ButtonMask、0x30010 是 IsDisplayIntegrated）。
+        if (_setFloat) _setFloat(finger, kACFieldMajorRadius, 0.04f);
         _appendEvent(parent, finger);
         CFRelease(finger);
     }
@@ -298,7 +311,10 @@ static const uint64_t kACSenderID = 0x8000000817319375ULL;
                                                scale:self.coordinateScale touchID:tid
                                             senderID:YES];
     if (!parent) return;
-    if (_bksInfo) _bksInfo(parent, 0, 0, 0, NULL, 0.0, 0.f);
+    UIWindow *w = [self hostWindowForInjection];
+    uint32_t contextId = (w && [w respondsToSelector:@selector(_contextId)])
+                         ? (uint32_t)[(id)w _contextId] : 0;
+    if (_bksInfo) _bksInfo(parent, contextId, 0, 0, NULL, 0.0, 0.f);
     _dispatch(_client, parent);
     CFRelease(parent);
 }
@@ -319,11 +335,13 @@ static const uint64_t kACSenderID = 0x8000000817319375ULL;
                                                scale:self.coordinateScale touchID:tid
                                             senderID:YES];
     if (!parent) return;
-    if (_bksInfo) {
-        // 绑定到宿主窗口的显示上下文，BackBoard/UIKit 才知道事件属于谁
-        _bksInfo(parent, contextId, 0, 0, NULL, 0.0, 0.f);
-    }
+    // 参考实现（SimulateTouch 社区验证版）两条投递路径都走：
+    // ① BKSHIDEventSetDigitizerInfo 绑定宿主窗口 contextId
+    // ② _enqueueHIDEvent: 入队（进程内，无权限要求）
+    // ③ IOHIDEventSystemClientDispatchEvent 系统派发（有权限时全局生效，无权限时静默失败）
+    if (_bksInfo) _bksInfo(parent, contextId, 0, 0, NULL, 0.0, 0.f);
     [(id)[self _app] _enqueueHIDEvent:parent];
+    if (_dispatch && _client) _dispatch(_client, parent);
     CFRelease(parent);
 }
 

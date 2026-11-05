@@ -245,7 +245,7 @@ static char kACFieldKey;
     }];
 
     [self section:@"④  触摸注入通道"];
-    [self inputRow:@"注入通道（0触摸/1全局/2推荐）"
+    [self inputRow:@"注入通道（0触摸/1全局/2双路）"
              value:[NSString stringWithFormat:@"%ld", (long)c.injectChannel]
        placeholder:@"2" key:@"channel"];
     [self buttonRow:@"测试：注入一次点击（屏幕中心）" action:^(UIView *v) {
