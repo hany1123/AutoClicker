@@ -326,14 +326,14 @@ static void ACSleepMs(NSInteger ms) {
 
 - (void)doubleTapAt:(CGPoint)p holdMs:(NSInteger)ms gapMs:(NSInteger)gap touchID:(NSUInteger)tid {
     [self tapAt:p holdMs:ms touchID:tid];
-    NSInteger gap = gap > 0 ? gap : 120;
+    NSInteger gapMsReal = gap > 0 ? gap : 120;
     if ([self effectiveChannel] == ACInjectChannelInProcess) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(gap * NSEC_PER_MSEC)),
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(gapMsReal * NSEC_PER_MSEC)),
                        dispatch_get_main_queue(), ^{
             [self tapAt:p holdMs:ms touchID:tid + 1];
         });
     } else {
-        ACSleepMs(gap);
+        ACSleepMs(gapMsReal);
         [self tapAt:p holdMs:ms touchID:tid + 1];
     }
 }
