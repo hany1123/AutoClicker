@@ -32,6 +32,11 @@
 @property (nonatomic, copy)   NSString *defaultScriptName; // 默认配置脚本（空=不指定）
 @property (nonatomic, assign) BOOL   defaultOnLaunch;      // 启动时把默认脚本载入当前配置
 
+// 动作容错循环：某动作没命中/出异常时自动重试，仍失败就跳过它继续，绝不终止整个脚本
+@property (nonatomic, assign) NSInteger actionRetryCount;       // 失败自动重试次数（0=不重试，最多10）
+@property (nonatomic, assign) NSInteger actionRetryIntervalMs;  // 重试间隔毫秒
+@property (nonatomic, assign) BOOL   skipFailedAction;          // 失败后跳过继续（默认 YES）
+
 // 内置示范脚本（首次启动写入脚本目录，用户可自由改名/编辑）
 - (NSString *)builtinDemoScriptName;
 - (void)installBuiltinDemoScriptIfNeeded;

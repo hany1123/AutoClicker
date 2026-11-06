@@ -103,6 +103,11 @@ static NSString * const kACScriptFolder      = @"连点器5.0配置/脚本";
     if (_autoStopCheckMs < 300) _autoStopCheckMs = 300;
     _defaultScriptName        = [self stringFor:kACKeyDefaultScript def:@""];
     _defaultOnLaunch          = [self boolFor:kACKeyDefaultOnLaunch def:YES];
+    _actionRetryCount         = [self intFor:kACKeyActionRetryCount def:2];
+    if (_actionRetryCount < 0 || _actionRetryCount > 10) _actionRetryCount = 2;
+    _actionRetryIntervalMs    = [self intFor:kACKeyActionRetryMs def:500];
+    if (_actionRetryIntervalMs < 50) _actionRetryIntervalMs = 500;
+    _skipFailedAction         = [self boolFor:kACKeyActionSkipOnFail def:YES];
 
     [self restoreCurrentIfNeeded];
     [self installBuiltinDemoScriptIfNeeded];
@@ -145,6 +150,9 @@ AC_INT_PROP(_timedStopSec,  TimedStopSec,  kACKeyTimedStop)
 AC_INT_PROP(_autoStartOverallRepeat, AutoStartOverallRepeat, kACKeyAutoStartRepeat)
 AC_INT_PROP(_injectChannel,   InjectChannel,   kACKeyInjectChannel)
 AC_INT_PROP(_roundIntervalMs, RoundIntervalMs, kACKeyRoundInterval)
+AC_INT_PROP(_actionRetryCount,      ActionRetryCount,      kACKeyActionRetryCount)
+AC_INT_PROP(_actionRetryIntervalMs, ActionRetryIntervalMs, kACKeyActionRetryMs)
+AC_BOOL_PROP(_skipFailedAction,     SkipFailedAction,      kACKeyActionSkipOnFail)
 AC_DBL_PROP(_autoStartDelay,  AutoStartDelay,  kACKeyAutoStartDelay)
 AC_DBL_PROP(_autoStartMinGap, AutoStartMinGap, kACKeyAutoStartMinGap)
 AC_STR_PROP(_touchText,             TouchText,             kACKeyTouchText)
@@ -191,6 +199,9 @@ AC_STR_PROP(_defaultScriptName,     DefaultScriptName,     kACKeyDefaultScript)
                            @"每轮间隔毫秒": @(_roundIntervalMs),
                            @"自动停止关键词": [self stopKeywordArray],
                            @"停止检测间隔毫秒": @(_autoStopCheckMs),
+                           @"动作失败重试次数": @(_actionRetryCount),
+                           @"动作重试间隔毫秒": @(_actionRetryIntervalMs),
+                           @"动作失败后继续": @(_skipFailedAction),
                            @"创建时间": @([[NSDate date] timeIntervalSince1970]),
                            @"动作列表": [ACAction dictionariesFromActions:actions]};
     return [self saveScriptRaw:root name:name error:error];
@@ -240,6 +251,9 @@ AC_STR_PROP(_defaultScriptName,     DefaultScriptName,     kACKeyDefaultScript)
                            @"每轮间隔毫秒": @(_roundIntervalMs),
                            @"自动停止关键词": [self stopKeywordArray],
                            @"停止检测间隔毫秒": @(_autoStopCheckMs),
+                           @"动作失败重试次数": @(_actionRetryCount),
+                           @"动作重试间隔毫秒": @(_actionRetryIntervalMs),
+                           @"动作失败后继续": @(_skipFailedAction),
                            @"动作列表": [ACAction dictionariesFromActions:_actions]};
     NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
     [data writeToFile:path options:NSDataWritingAtomic error:nil];
@@ -280,6 +294,13 @@ AC_STR_PROP(_defaultScriptName,     DefaultScriptName,     kACKeyDefaultScript)
     } else if ([kw isKindOfClass:[NSString class]]) {
         _autoStopKeywords = kw;
     }
+    // 动作容错循环参数随脚本保存/加载（旧脚本没有这些字段时保留当前设置）
+    id rc = raw[@"动作失败重试次数"] ?: raw[@"actionRetryCount"];
+    if (rc) _actionRetryCount = MIN(10, MAX(0, [rc integerValue]));
+    id rm = raw[@"动作重试间隔毫秒"] ?: raw[@"actionRetryIntervalMs"];
+    if (rm) _actionRetryIntervalMs = MAX(50, [rm integerValue]);
+    id sf = raw[@"动作失败后继续"] ?: raw[@"skipFailedAction"];
+    if (sf) _skipFailedAction = [sf boolValue];
 }
 
 // 把某个脚本加载成「当前配置」：动作列表 + 整体次数 + 每轮间隔 + 停止关键词
@@ -347,6 +368,9 @@ AC_STR_PROP(_defaultScriptName,     DefaultScriptName,     kACKeyDefaultScript)
         @"每轮间隔毫秒": @(1500),
         @"自动停止关键词": @[@"提醒我每天来"],
         @"停止检测间隔毫秒": @(1200),
+        @"动作失败重试次数": @(2),
+        @"动作重试间隔毫秒": @(500),
+        @"动作失败后继续": @(YES),
         @"动作列表": @[tap1, tap2, tap3, wait]
     };
     [self saveScriptRaw:root name:name error:nil];

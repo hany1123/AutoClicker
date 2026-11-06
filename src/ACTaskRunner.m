@@ -17,10 +17,17 @@
     NSInteger _round;
     BOOL _monitorActive;      // 自动停止监视器是否在运行
     NSInteger _monitorGen;    // 停止时 +1，让旧监视循环立即退出
+    NSInteger _lastToastRound; // 同一轮只弹一次失败提示，避免刷屏
 }
 @property (nonatomic, assign, readwrite) BOOL running;
 @property (nonatomic, assign, readwrite) NSInteger currentRound;
+@property (nonatomic, assign, readwrite) NSInteger failedActionCount;
 @property (nonatomic, strong) NSArray<ACAction *> *currentActions;
+
+// runAction 返回该动作是否执行成功；未命中/越界/异常都算失败，交给上层重试循环
+- (BOOL)runAction:(ACAction *)a depth:(NSInteger)depth;
+- (void)setHintOnMain:(NSString *)s;
+- (void)noteActionFailure:(ACAction *)a reason:(NSString *)reason;
 @end
 
 @implementation ACTaskRunner
@@ -90,6 +97,8 @@
 
     _stopRequested = NO;
     _round = 0;
+    self.failedActionCount = 0;
+    _lastToastRound = 0;
     self.running = YES;
     self.currentActions = executable;
     self.overallRepeat = repeat;
@@ -208,10 +217,20 @@
 }
 
 - (void)taskLoop {
+    NSInteger consecutiveCrashRounds = 0;
     while (!_stopRequested) {
         _round++;
         self.currentRound = _round;
-        [self runActions:self.currentActions depth:0];
+        @try {
+            [self runActions:self.currentActions depth:0];
+            consecutiveCrashRounds = 0;
+        } @catch (NSException *e) {
+            // 整轮异常也隔离：不终止脚本，下一轮照常从头开始循环
+            consecutiveCrashRounds++;
+            ACLog(@"第 %ld 轮异常（%@）已隔离，继续下一轮", (long)_round, e.reason ?: e.name);
+            [self setHintOnMain:[NSString stringWithFormat:@"⚠ 第 %ld 轮异常已跳过，循环继续", (long)_round]];
+            if (consecutiveCrashRounds >= 20) { ACLog(@"连续 20 轮异常，强制停止避免空转"); break; }
+        }
         if (_stopRequested) break;
         if (self.overallRepeat > 0 && _round >= self.overallRepeat) break;
         // 每一轮之间给一个可取消的间隔（用户可设置，默认 500ms），避免 CPU 空转
@@ -223,7 +242,8 @@
     self.running = NO;
     self.currentRound = 0;
     [self postState];
-    ACLog(@"任务执行结束");
+    ACLog(@"任务执行结束（共 %ld 轮，累计跳过失败动作 %ld 次）",
+          (long)_round, (long)self.failedActionCount);
 }
 
 - (BOOL)cancellableWaitMs:(NSInteger)ms {
@@ -236,12 +256,66 @@
     return !_stopRequested;
 }
 
+// 动作循环：单个动作失败时自动重试 N 次；仍失败就跳过它继续后面的动作，
+// 下一轮再从头来。任何异常都在这里被隔离，绝不会因为一个动作拖垮整个脚本。
 - (void)runActions:(NSArray<ACAction *> *)actions depth:(NSInteger)depth {
     if (depth > 4) { ACLog(@"嵌套层级过深，已截断"); return; }
+    ACConfig *cfg = [ACConfig shared];
     for (ACAction *a in actions) {
         if (_stopRequested) return;
-        [self runAction:a depth:depth];
+        NSString *label = a.note.length ? a.note : ACActionTypeName(a.type);
+        BOOL isRecognition = (a.type == ACActionTypeFindText ||
+                              a.type == ACActionTypeFindImage ||
+                              a.type == ACActionTypeFindColor);
+        // 只有识别类动作需要重试（点错坐标重试没有意义，会白等）
+        NSInteger attempts = (isRecognition && cfg.actionRetryCount > 0)
+                           ? 1 + MIN(cfg.actionRetryCount, 10) : 1;
+        BOOL ok = NO;
+        for (NSInteger t = 1; t <= attempts && !_stopRequested; t++) {
+            @try { ok = [self runAction:a depth:depth]; }
+            @catch (NSException *e) {
+                ok = NO;
+                ACLog(@"动作「%@」第 %ld 次异常 %@ → 已捕获，不外抛",
+                      label, (long)t, e.reason ?: e.name);
+            }
+            if (ok || _stopRequested) break;
+            if (t < attempts) {
+                ACLog(@"动作「%@」第 %ld/%ld 次未成功，%ldms 后自动重试",
+                      label, (long)t, (long)attempts, (long)cfg.actionRetryIntervalMs);
+                [self setHintOnMain:[NSString stringWithFormat:@"↻「%@」重试 %ld/%ld",
+                                     label, (long)(t + 1), (long)attempts]];
+                if (![self cancellableWaitMs:MAX(50, cfg.actionRetryIntervalMs)]) return;
+            }
+        }
+        if (_stopRequested) return;
+        if (!ok) {
+            self.failedActionCount++;
+            [self noteActionFailure:a reason:isRecognition ? @"没识别到目标" : @"执行失败"];
+            if (!cfg.skipFailedAction) {
+                ACLog(@"「动作失败后继续」已关闭 → 停止整个脚本");
+                _stopRequested = YES;
+                return;
+            }
+            // 跳过这个动作，继续后面的动作；下一轮还会从头再试
+        }
     }
+}
+
+- (void)setHintOnMain:(NSString *)s {
+    dispatch_async(dispatch_get_main_queue(), ^{ self.hintText = s; });
+}
+
+- (void)noteActionFailure:(ACAction *)a reason:(NSString *)reason {
+    NSString *label = a.note.length ? a.note : ACActionTypeName(a.type);
+    ACLog(@"动作「%@」%@ → 跳过该动作，脚本继续（累计 %ld 次）",
+          label, reason, (long)self.failedActionCount);
+    [self setHintOnMain:[NSString stringWithFormat:@"⚠「%@」%@，已跳过继续", label, reason]];
+    if (_lastToastRound == _round) return;   // 每轮最多弹一次，避免刷屏
+    _lastToastRound = _round;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[ACFloatingPanel shared] flashToast:
+            [NSString stringWithFormat:@"⚠「%@」%@ → 已跳过，脚本继续循环", label, reason]];
+    });
 }
 
 // 坐标越界保护：单位是点(pt)，用户常误填物理像素导致点击落空
@@ -261,11 +335,9 @@
     return NO;
 }
 
-- (void)runAction:(ACAction *)a depth:(NSInteger)depth {
+- (BOOL)runAction:(ACAction *)a depth:(NSInteger)depth {
     @autoreleasepool {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            self.hintText = [NSString stringWithFormat:@"执行：%@", a.summary];
-        });
+        [self setHintOnMain:[NSString stringWithFormat:@"执行：%@", a.summary]];
         NSInteger times = MAX(1, a.repeatCount);
 
         switch (a.type) {
@@ -279,33 +351,33 @@
                         [[ACFloatingPanel shared] showTapMarkerAt:p];
                         [[HIDTouch shared] tapAt:p holdMs:a.tapHoldMs touchID:tid];
                     }
-                    if (![self cancellableWaitMs:a.perActionWaitMs]) return;
+                    if (![self cancellableWaitMs:a.perActionWaitMs]) return NO;
                 }
                 break;
             }
             case ACActionTypeDoubleTap: {
-                if (![self checkPoint:CGPointMake(a.x, a.y) action:a]) break;
+                if (![self checkPoint:CGPointMake(a.x, a.y) action:a]) return NO;
                 [[ACFloatingPanel shared] showTapMarkerAt:CGPointMake(a.x, a.y)];
                 for (NSInteger i = 0; i < times && !_stopRequested; i++) {
                     [[HIDTouch shared] doubleTapAt:CGPointMake(a.x, a.y) holdMs:a.doubleTapHoldMs
                                               gapMs:a.doubleTapGapMs touchID:210 + (NSUInteger)i];
-                    if (![self cancellableWaitMs:a.perActionWaitMs]) return;
+                    if (![self cancellableWaitMs:a.perActionWaitMs]) return NO;
                 }
                 break;
             }
             case ACActionTypeLongPress: {
-                if (![self checkPoint:CGPointMake(a.x, a.y) action:a]) break;
+                if (![self checkPoint:CGPointMake(a.x, a.y) action:a]) return NO;
                 [[ACFloatingPanel shared] showTapMarkerAt:CGPointMake(a.x, a.y)];
                 for (NSInteger i = 0; i < times && !_stopRequested; i++) {
                     [[HIDTouch shared] longPressAt:CGPointMake(a.x, a.y) holdMs:a.longPressMs touchID:220 + (NSUInteger)i];
-                    if (![self cancellableWaitMs:a.perActionWaitMs]) return;
+                    if (![self cancellableWaitMs:a.perActionWaitMs]) return NO;
                 }
                 break;
             }
             case ACActionTypeSwipe: {
                 BOOL fromOk = [self checkPoint:a.swipeStart action:a];
                 BOOL toOk   = [self checkPoint:a.swipeEnd action:a];
-                if (!fromOk && !toOk) break;
+                if (!fromOk && !toOk) return NO;
                 [[ACFloatingPanel shared] showTapMarkerAt:a.swipeStart];
                 [[ACFloatingPanel shared] showTapMarkerAt:a.swipeEnd];
                 for (NSInteger i = 0; i < times && !_stopRequested; i++) {
@@ -325,7 +397,7 @@
                         [[HIDTouch shared] swipeFrom:a.swipeStart to:a.swipeEnd
                                               steps:a.swipeSteps durationMs:a.swipeDurationMs touchID:tid];
                     }
-                    if (![self cancellableWaitMs:a.perActionWaitMs]) return;
+                    if (![self cancellableWaitMs:a.perActionWaitMs]) return NO;
                 }
                 break;
             }
@@ -337,7 +409,8 @@
             case ACActionTypeFindColor:
             case ACActionTypeFindText: {
                 NSArray<ACHit *> *hits = [self recognizeForAction:a];
-                if (!hits.count) { ACLog(@"%@ 未命中，跳过成功动作", ACActionTypeName(a.type)); break; }
+                // 未命中 = 动作失败，交给上层重试循环；重试用完就跳过，不拖垮整轮
+                if (!hits.count) { ACLog(@"%@ 未命中", ACActionTypeName(a.type)); return NO; }
                 [self showHighlights:hits];
                 if (a.clickTargetOnSuccess) {
                     ACHit *first = hits.firstObject;
@@ -360,6 +433,7 @@
                 break;
             }
         }
+        return YES;
     }
 }
 
@@ -384,9 +458,15 @@
         result = hits;
         dispatch_semaphore_signal(sem);
     }];
-    // 轮询式等待：急停时能立刻跳出，不再干等满 10 秒
+    // 急停立刻跳出；OCR 回调万一不回来，8 秒兜底超时，按「未命中」交给重试循环，
+    // 绝不让一个动作把整轮/整个脚本永久卡死。
+    NSTimeInterval deadline = [NSProcessInfo processInfo].systemUptime + 8.0;
     while (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC)) != 0) {
         if (_stopRequested) break;
+        if ([NSProcessInfo processInfo].systemUptime > deadline) {
+            ACLog(@"识字等待超时（8s），按未命中处理");
+            break;
+        }
     }
     return result;
 }

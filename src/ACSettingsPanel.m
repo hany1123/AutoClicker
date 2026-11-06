@@ -181,6 +181,8 @@ static char kACFieldKey;
     else if ([key isEqualToString:@"timedStartHM"]) c.timedStartSec = [self parseClock:tf.text def:c.timedStartSec];
     else if ([key isEqualToString:@"timedStopHM"])  c.timedStopSec  = [self parseClock:tf.text def:c.timedStopSec];
     else if ([key isEqualToString:@"roundMs"])    c.roundIntervalMs = MAX(20, (NSInteger)v);
+    else if ([key isEqualToString:@"actionRetryCount"]) c.actionRetryCount = MIN(10, MAX(0, (NSInteger)v));
+    else if ([key isEqualToString:@"actionRetryMs"])   c.actionRetryIntervalMs = MAX(50, (NSInteger)v);
     else if ([key isEqualToString:@"channel"]) {
         NSInteger ch = (NSInteger)v;
         if (ch < 0 || ch > 2) ch = 2;
@@ -311,6 +313,26 @@ static char kACFieldKey;
         [ACConfig shared].useOriginalEngine = [(UISwitch *)v isOn];
     }];
 
+    [self section:@"②-2  动作容错与循环（防止单个动作失效拖垮脚本）"];
+    UILabel *faultTip = [[UILabel alloc] initWithFrame:CGRectMake(12, _y, [self rowWidth], 52)];
+    faultTip.numberOfLines = 0;
+    faultTip.font = [UIFont systemFontOfSize:11];
+    faultTip.textColor = ACPanelMuted;
+    faultTip.text = @"某个动作没识别到 / 报错时：自动重试 N 次 → 仍失败就跳过它，继续执行后面的动作 → 下一轮从头再来。整轮异常也会被隔离，脚本不会因此停掉。";
+    [_scroll addSubview:faultTip];
+    _y += 58;
+    [self inputRow:@"失败自动重试次数（0~10）"
+             value:[NSString stringWithFormat:@"%ld", (long)c.actionRetryCount]
+       placeholder:@"2" key:@"actionRetryCount"];
+    [self inputRow:@"每次重试间隔（毫秒）"
+             value:[NSString stringWithFormat:@"%ld", (long)c.actionRetryIntervalMs]
+       placeholder:@"500" key:@"actionRetryMs"];
+    [self switchRow:@"失败后跳过继续（关=遇错停止脚本）" on:c.skipFailedAction changed:^(UIView *v) {
+        [ACConfig shared].skipFailedAction = [(UISwitch *)v isOn];
+    }];
+    [self buttonRow:[NSString stringWithFormat:@"本次运行已跳过失败动作：%ld 次（下次启动清零）",
+                     (long)[ACTaskRunner shared].failedActionCount] action:^(UIView *v) { }];
+
     [self section:@"③  动作列表与脚本"];
     [self buttonRow:[NSString stringWithFormat:@"动作列表：%lu 个（点此添加/编辑动作）",
                      (unsigned long)c.actions.count] action:^(UIView *v) {
@@ -417,6 +439,10 @@ static char kACFieldKey;
     [self switchRow:@"拦截浏览器跳转" on:c.blockJump changed:^(UIView *v) { [ACConfig shared].blockJump = [(UISwitch *)v isOn]; }];
     [self switchRow:@"自动关闭系统弹出界面" on:c.autoClosePopup changed:^(UIView *v) { [ACConfig shared].autoClosePopup = [(UISwitch *)v isOn]; }];
     [self switchRow:@"悬浮球显示" on:c.floatMode changed:^(UIView *v) { [ACConfig shared].floatMode = [(UISwitch *)v isOn]; }];
+    [self switchRow:@"🪝 贴边变白色长条（吸附隐藏）" on:c.floatEdge changed:^(UIView *v) {
+        [ACConfig shared].floatEdge = [(UISwitch *)v isOn];
+        [[ACFloatingPanel shared] flashToast:@"拖悬浮球到屏幕左右边缘即收成白色长条，点长条展开"];
+    }];
     [self switchRow:@"悬浮球圆形（关=方形）" on:(c.floatShape == 1) changed:^(UIView *v) { [ACConfig shared].floatShape = [(UISwitch *)v isOn] ? 1 : 0; }];
     [self switchRow:@"触摸轨迹显示" on:c.touchTrail changed:^(UIView *v) { [ACConfig shared].touchTrail = [(UISwitch *)v isOn]; }];
     [self switchRow:@"触摸轨迹圆环" on:c.touchRing changed:^(UIView *v) { [ACConfig shared].touchRing = [(UISwitch *)v isOn]; }];

@@ -10,6 +10,7 @@
 @property (nonatomic, assign, readonly) BOOL running;
 @property (nonatomic, assign) NSInteger overallRepeat;      // 0 = 无限循环
 @property (nonatomic, assign, readonly) NSInteger currentRound;
+@property (nonatomic, assign, readonly) NSInteger failedActionCount; // 本次运行累计「失败后跳过」的动作次数
 @property (nonatomic, copy)   NSString *hintText;           // 顶部提示文本
 @property (nonatomic, copy)   void (^onStateChanged)(BOOL running);
 @property (nonatomic, copy)   void (^onHighlight)(NSArray<NSValue *> *rects); // 命中框提示

@@ -68,8 +68,16 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
     BOOL       _tempHidden;
     NSInteger  _volCount;          // 无UI模式下连按音量键唤出设置
     NSTimeInterval _lastVolTime;
+    BOOL       _edgeCollapsed;     // 悬浮球已收成贴边白色长条
+    NSInteger  _edgeSide;          // -1 左边缘 / +1 右边缘
+    CGFloat    _edgeY;             // 长条吸附时的纵坐标
 }
 @property (nonatomic, strong) NSTimer *trailCleanupTimer;
+
+- (void)applyBallLook;
+- (void)collapseBallToLeft:(BOOL)left atY:(CGFloat)y animated:(BOOL)animated;
+- (void)expandBallAnimated:(BOOL)animated;
+- (void)positionMenuAtX:(CGFloat)x y:(CGFloat)y;
 @end
 
 @implementation ACFloatingPanel
@@ -222,31 +230,94 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
     else dispatch_sync(dispatch_get_main_queue(), apply);
 }
 
+#pragma mark - 悬浮球外观：普通蓝球 / 贴边白色长条
+
+// 所有会改 _ball 标题/颜色的地方都走这里，避免长条状态被 applyStyle/updateState 覆盖
+- (void)applyBallLook {
+    if (!_ball) return;
+    ACConfig *c = [ACConfig shared];
+    BOOL running = [ACTaskRunner shared].running;
+    _ball.hidden = !c.floatMode;
+    if (_edgeCollapsed) {
+        [_ball setTitle:@"" forState:UIControlStateNormal];
+        [_ball setImage:nil forState:UIControlStateNormal];
+        _ball.layer.cornerRadius = 5;
+        _ball.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.95];
+        _ball.layer.shadowColor = [UIColor blackColor].CGColor;
+        _ball.layer.shadowOpacity = 0.28;
+        _ball.layer.shadowRadius = 3;
+        _ball.layer.shadowOffset = CGSizeZero;
+        return;
+    }
+    _ball.layer.shadowOpacity = 0;
+    _ball.layer.cornerRadius = (c.floatShape == 1) ? 24 : 8;
+    _ball.backgroundColor = [UIColor colorWithRed:0.13 green:0.42 blue:0.85 alpha:0.92];
+    [_ball setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    UIImage *icon = nil;
+    if (c.customIcon) {
+        NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+        NSString *custom = [[NSUserDefaults standardUserDefaults] stringForKey:kACKeyCustomIconPath];
+        NSString *path = custom.length ? custom
+                : [docs stringByAppendingPathComponent:@"LBB5_CustomFloatingIcon.png"];
+        icon = [UIImage imageWithContentsOfFile:path];
+    }
+    if (icon) {
+        [_ball setTitle:@"" forState:UIControlStateNormal];
+        [_ball setImage:icon forState:UIControlStateNormal];
+        _ball.imageView.contentMode = UIViewContentModeScaleAspectFill;
+    } else {
+        [_ball setImage:nil forState:UIControlStateNormal];
+        [_ball setTitle:running ? @"■" : @"▶" forState:UIControlStateNormal];
+    }
+}
+
+// 贴边吸附隐藏：变成 10×76 的白色圆角长条，大部分藏在屏幕外，只露约 8pt
+- (void)collapseBallToLeft:(BOOL)left atY:(CGFloat)y animated:(BOOL)animated {
+    _edgeCollapsed = YES;
+    _edgeSide = left ? -1 : 1;
+    CGRect b = [UIScreen mainScreen].bounds;
+    _edgeY = MIN(MAX(y, 76), b.size.height - 76);
+    CGFloat cx = left ? 3.0 : b.size.width - 3.0;
+    void (^apply)(void) = ^{
+        self->_ball.bounds = CGRectMake(0, 0, 10, 76);
+        self->_ball.center = CGPointMake(cx, self->_edgeY);
+    };
+    if (animated) [UIView animateWithDuration:0.25 animations:apply]; else apply();
+    [self applyBallLook];
+}
+
+// 点长条 / 开始拖动 → 展开回 48×48 的圆球
+- (void)expandBallAnimated:(BOOL)animated {
+    if (!_edgeCollapsed) return;
+    _edgeCollapsed = NO;
+    CGRect b = [UIScreen mainScreen].bounds;
+    CGFloat x = (_edgeSide < 0) ? 30 : b.size.width - 30;
+    void (^apply)(void) = ^{
+        self->_ball.bounds = CGRectMake(0, 0, 48, 48);
+        self->_ball.center = CGPointMake(x, self->_edgeY);
+    };
+    if (animated) [UIView animateWithDuration:0.25 animations:apply]; else apply();
+    [self applyBallLook];
+    [self positionMenuAtX:x y:_edgeY];
+}
+
+- (void)positionMenuAtX:(CGFloat)x y:(CGFloat)y {
+    if (!_menu) return;
+    CGRect b = [UIScreen mainScreen].bounds;
+    CGFloat mw = _menu.frame.size.width;
+    CGFloat mx = MIN(MAX(8, x - 100), b.size.width - mw - 8);
+    _menu.frame = CGRectMake(mx, MIN(b.size.height - 290, y + 32), mw, _menu.frame.size.height);
+}
+
 #pragma mark - 样式
 
 - (void)applyStyle {
     ACConfig *c = [ACConfig shared];
     dispatch_async(dispatch_get_main_queue(), ^{
-        self->_ball.hidden = !c.floatMode;
-        self->_ball.layer.cornerRadius = (c.floatShape == 1) ? 24 : 8;
-        self->_ball.backgroundColor = [[UIColor colorWithRed:0.13 green:0.42 blue:0.85 alpha:0.92] copy];
-        [self->_ball setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-        if (c.customIcon) {
-            NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-            NSString *custom = [[NSUserDefaults standardUserDefaults] stringForKey:kACKeyCustomIconPath];
-            NSString *path = custom.length ? custom
-                    : [docs stringByAppendingPathComponent:@"LBB5_CustomFloatingIcon.png"];
-            UIImage *img = [UIImage imageWithContentsOfFile:path];
-            if (img) {
-                [self->_ball setTitle:@"" forState:UIControlStateNormal];
-                [self->_ball setImage:img forState:UIControlStateNormal];
-                self->_ball.imageView.contentMode = UIViewContentModeScaleAspectFill;
-            }
-        } else {
-            [self->_ball setImage:nil forState:UIControlStateNormal];
-            [self->_ball setTitle:@"▶" forState:UIControlStateNormal];
-        }
+        // 关掉「贴边收纳」时把已经收起来的长条立刻展开
+        if (self->_edgeCollapsed && !c.floatEdge) [self expandBallAnimated:NO];
         self->_trailLayer.hidden = !c.touchTrail;
+        [self applyBallLook];
     });
 }
 
@@ -301,6 +372,12 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
     if ([ACTaskRunner shared].running) {
         [ACTaskRunner emergencyStop];
         [[ACAutoStart shared] cancelPending];
+        return;
+    }
+    // 贴边白色长条：点一下展开成圆球并顺手打开菜单
+    if (_edgeCollapsed) {
+        [self expandBallAnimated:YES];
+        if (!_menuShown) [self toggleMenu];
         return;
     }
     [self toggleMenu];
@@ -418,18 +495,26 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
 
 - (void)ballPanned:(UIPanGestureRecognizer *)g {
     static CGPoint start;
-    if (g.state == UIGestureRecognizerStateBegan) { start = _ball.center; return; }
+    if (g.state == UIGestureRecognizerStateBegan) {
+        // 长条也能直接拖动：先展开成圆球再拖，避免细条抓不住
+        if (_edgeCollapsed) [self expandBallAnimated:NO];
+        start = _ball.center;
+        return;
+    }
     CGPoint t = [g translationInView:_window];
     _ball.center = CGPointMake(start.x + t.x, start.y + t.y);
     if (g.state == UIGestureRecognizerStateEnded) {
         CGRect b = [UIScreen mainScreen].bounds;
-        CGFloat x = _ball.center.x < b.size.width/2 ? 30 : b.size.width - 30;
+        BOOL left = _ball.center.x < b.size.width / 2;
+        CGFloat x = left ? 30 : b.size.width - 30;
         CGFloat y = MIN(MAX(_ball.center.y, 60), b.size.height - 60);
         [UIView animateWithDuration:0.25 animations:^{
             self->_ball.center = CGPointMake(x, y);
+        } completion:^(BOOL finished) {
+            // 开启「贴边收纳」时收成白色长条吸附隐藏；关掉就保持普通圆球贴边
+            if ([ACConfig shared].floatEdge) [self collapseBallToLeft:left atY:y animated:YES];
         }];
-        _menu.frame = CGRectMake(MAX(8, x - 100), MIN(b.size.height - 290, y + 32),
-                                 _menu.frame.size.width, _menu.frame.size.height);
+        [self positionMenuAtX:x y:y];
     }
 }
 
@@ -448,7 +533,7 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         }
         self->_status.text = text;
         self->_status.hidden = (text.length == 0);
-        [self->_ball setTitle:runner.running ? @"■" : @"▶" forState:UIControlStateNormal];
+        [self applyBallLook];   // 长条状态下不要被覆盖成 ▶/■
         if (self->_menuShown) {
             UIButton *b = [self->_menu viewWithTag:100];
             [b setTitle:runner.running ? @"■  停止执行" : @"▶  开始执行" forState:UIControlStateNormal];

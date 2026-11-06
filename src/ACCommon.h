@@ -63,6 +63,11 @@ static NSString * const kACKeyDemoInstalled      = @"LBB5_示范脚本已安装"
 static NSString * const kACKeyDefaultScript      = @"LBB5_默认配置脚本";        // 多个脚本时选一个作为默认
 static NSString * const kACKeyDefaultOnLaunch    = @"LBB5_启动载入默认配置";    // 每次 App 启动把默认脚本载入当前配置
 
+// ---------- 动作容错循环：单个动作失败不拖垮整个脚本 ----------
+static NSString * const kACKeyActionRetryCount   = @"LBB5_动作失败重试次数";    // 识别类动作未命中时自动重试几次
+static NSString * const kACKeyActionRetryMs      = @"LBB5_动作重试间隔毫秒";    // 每次重试之间等待
+static NSString * const kACKeyActionSkipOnFail   = @"LBB5_动作失败后继续";      // YES=跳过该动作继续脚本；NO=停止脚本
+
 // ---------- 通知 ----------
 static NSString * const kACNotifyRunnerState     = @"LBB5_整体任务执行状态变更通知";
 static NSString * const kACNotifyRecordFinish    = @"LBB5_点击录制管理器回放结束通知";

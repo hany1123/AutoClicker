@@ -86,6 +86,12 @@
         _table.delegate = self;
         _table.backgroundColor = [UIColor whiteColor];
         _table.layer.cornerRadius = 10;
+        UILabel *swipeTip = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, w, 26)];
+        swipeTip.text = @"  👉 左滑：加载/默认/自启/改名/删除 · 右滑：快速加载 · 点条目：全部操作";
+        swipeTip.font = [UIFont systemFontOfSize:10];
+        swipeTip.textColor = SMMuted;
+        swipeTip.backgroundColor = [UIColor colorWithWhite:0.96 alpha:1];
+        _table.tableHeaderView = swipeTip;
         [_panel addSubview:_table];
     }
     [self reload];
@@ -155,6 +161,137 @@
     [self actionsForScript:_names[ip.row] cell:[tv cellForRowAtIndexPath:ip]];
 }
 
+#pragma mark - 滑动快捷操作（左滑/右滑）
+
+- (BOOL)tableView:(UITableView *)tv canEditRowAtIndexPath:(NSIndexPath *)ip {
+    return _names.count > 0;
+}
+
+// 从右往左滑：加载 / 设为默认 / 设为自启 / 改名 / 删除
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tv
+    trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
+    if (!_names.count) return nil;
+    NSString *name = _names[ip.row];
+    ACConfig *c = [ACConfig shared];
+    BOOL isDef = [name isEqualToString:c.defaultScriptName];
+    __weak typeof(self) weak = self;
+    NSMutableArray<UIContextualAction *> *items = [NSMutableArray array];
+
+    UIContextualAction *load = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+        title:@"▶ 加载" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            [weak loadScriptNamed:name]; done(YES);
+        }];
+    load.backgroundColor = [UIColor colorWithRed:0.10 green:0.42 blue:0.85 alpha:1];
+    [items addObject:load];
+
+    UIContextualAction *def = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+        title:isDef ? @"取消默认" : @"⭐ 默认"
+        handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            ACConfig *cfg = [ACConfig shared];
+            if (isDef) cfg.defaultScriptName = @"";
+            else { cfg.defaultScriptName = name; [cfg loadScriptIntoCurrent:name]; }
+            [weak toast:isDef ? @"已取消默认配置" : [NSString stringWithFormat:@"默认配置 → %@", name]];
+            [weak reload];
+            done(YES);
+        }];
+    def.backgroundColor = [UIColor colorWithRed:0.95 green:0.62 blue:0.08 alpha:1];
+    [items addObject:def];
+
+    UIContextualAction *autoA = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+        title:@"🚀 自启" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            [ACConfig shared].autoStartScriptName = name;
+            [weak toast:[NSString stringWithFormat:@"自启脚本 → %@", name]];
+            [weak reload];
+            done(YES);
+        }];
+    autoA.backgroundColor = [UIColor colorWithRed:0.20 green:0.65 blue:0.35 alpha:1];
+    [items addObject:autoA];
+
+    UIContextualAction *rename = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+        title:@"✎ 改名" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            done(YES);
+            dispatch_async(dispatch_get_main_queue(), ^{ [weak askRenameScript:name]; });
+        }];
+    rename.backgroundColor = [UIColor colorWithWhite:0.45 alpha:1];
+    [items addObject:rename];
+
+    UIContextualAction *del = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
+        title:@"🗑 删除" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            done(YES);   // 带二次确认，防误删
+            dispatch_async(dispatch_get_main_queue(), ^{ [weak askDeleteScript:name]; });
+        }];
+    [items addObject:del];
+
+    UISwipeActionsConfiguration *cfg = [UISwipeActionsConfiguration configurationWithActions:items];
+    cfg.performsFirstActionWithFullSwipe = NO;   // 禁止一滑到底直接触发第一个动作
+    return cfg;
+}
+
+// 从左往右滑：一键「加载为当前配置」
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tv
+    leadingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
+    if (!_names.count) return nil;
+    NSString *name = _names[ip.row];
+    __weak typeof(self) weak = self;
+    UIContextualAction *load = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+        title:@"▶ 快速加载" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            [weak loadScriptNamed:name]; done(YES);
+        }];
+    load.backgroundColor = [UIColor colorWithRed:0.10 green:0.42 blue:0.85 alpha:1];
+    UISwipeActionsConfiguration *cfg =
+        [UISwipeActionsConfiguration configurationWithActions:@[load]];
+    cfg.performsFirstActionWithFullSwipe = YES;   // 右滑到底=直接加载，安全操作
+    return cfg;
+}
+
+#pragma mark - 滑动动作复用
+
+- (void)loadScriptNamed:(NSString *)name {
+    ACConfig *c = [ACConfig shared];
+    NSArray *list = [c loadScript:name error:nil];
+    NSDictionary *raw = [c loadScriptRaw:name error:nil] ?: @{};
+    if (list.count) {
+        c.actions = [list mutableCopy];
+        [c applyScriptMeta:raw];       // 整体次数/间隔/停止词/容错参数随脚本生效
+        [c saveCurrentIfNeeded];
+        [self toast:[NSString stringWithFormat:@"已加载「%@」%lu 个动作", name, (unsigned long)list.count]];
+    } else [self toast:@"读取失败"];
+    [self reload];
+}
+
+- (void)askRenameScript:(NSString *)name {
+    __weak typeof(self) weak = self;
+    [self inputAlert:@"重命名脚本" message:name text:name placeholder:@"新名称"
+          okTitle:@"💾 保存" onOK:^(NSString *v) {
+        NSString *nn = [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        if (!nn.length) return;
+        ACConfig *c = [ACConfig shared];
+        BOOL ok = [c renameScript:name to:nn];
+        if (ok && [c.autoStartScriptName isEqualToString:name]) c.autoStartScriptName = nn;
+        if (ok && [c.defaultScriptName isEqualToString:name]) c.defaultScriptName = nn;
+        [weak toast:ok ? @"已重命名" : @"重命名失败（名称可能已存在）"];
+        [weak reload];
+    }];
+}
+
+- (void)askDeleteScript:(NSString *)name {
+    __weak typeof(self) weak = self;
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"删除脚本"
+        message:[NSString stringWithFormat:@"确定删除「%@」？删除后无法恢复。", name]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"🗑 确认删除" style:UIAlertActionStyleDestructive
+        handler:^(UIAlertAction *a) {
+            ACConfig *c = [ACConfig shared];
+            BOOL ok = [c deleteScript:name];
+            if (ok && [c.autoStartScriptName isEqualToString:name]) c.autoStartScriptName = @"";
+            if (ok && [c.defaultScriptName isEqualToString:name]) c.defaultScriptName = @"";
+            [weak toast:ok ? @"已删除" : @"删除失败"];
+            [weak reload];
+        }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+}
+
 #pragma mark - 输入弹窗
 
 - (UIAlertController *)inputAlert:(NSString *)title message:(NSString *)msg
@@ -207,6 +344,9 @@
                            @"每轮间隔毫秒": @(c.roundIntervalMs),
                            @"自动停止关键词": [c stopKeywordArray],
                            @"停止检测间隔毫秒": @(c.autoStopCheckMs),
+                           @"动作失败重试次数": @(c.actionRetryCount),
+                           @"动作重试间隔毫秒": @(c.actionRetryIntervalMs),
+                           @"动作失败后继续": @(c.skipFailedAction),
                            @"动作列表": [ACAction dictionariesFromActions:c.actions]};
     NSData *d = [NSJSONSerialization dataWithJSONObject:root options:NSJSONWritingPrettyPrinted error:nil];
     [UIPasteboard generalPasteboard].string = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @"";
