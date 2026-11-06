@@ -79,7 +79,9 @@ jobs:
           echo "================ 指纹字符串扫描 ================"
           for f in out/LBB5AutoClicker.dylib out/AC_NoHooks.dylib out/ACProbe.dylib; do
             echo "== $f =="
-            strings "$f" | grep -iE 'substrate|mshook|_logos_|trollstore|trollfools|frida|cycript|libhooker|ellekit' \
+            # strings 只扫 section，扫不到 header 区；header 区的字节级断言
+            # 由 strip_substrate.py 负责（残留会直接让本步骤失败）
+            strings "$f" | grep -iE 'substrate|mobilesubstrate|dynamiclibraries|mshook|_logos_|trollstore|trollfools|frida|cycript|libhooker|ellekit' \
               && echo "  ↑ 有命中，需检查" || echo "  (无命中)"
           done
           echo "================ Mach-O 头 ================"

@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-strip_substrate.py —— 去掉 iOS dylib 里的 CydiaSubstrate / libsubstrate 依赖指纹
+strip_substrate.py —— 清掉 iOS dylib 里的越狱 / 注入指纹
+
+处理两类 Mach-O 命令：
+  1) LC_LOAD_*_DYLIB 里指向 CydiaSubstrate / libsubstrate 的依赖
+  2) LC_ID_DYLIB 里 Theos 默认的
+     /Library/MobileSubstrate/DynamicLibraries/<name>.dylib（改成 @rpath 形式）
 
 为什么不是「删掉那条 LC_LOAD_DYLIB」：
     dylib 的符号绑定表（__DATA 里 lazy / non-lazy symbol pointers）是按
@@ -27,24 +32,34 @@ import sys
 # 目标：宿主反作弊扫的就是这些名字
 SAFE_NAME = b"/usr/lib/libobjc.A.dylib"
 
+LC_ID_DYLIB          = 0x0000000d
 LC_LOAD_DYLIB        = 0x0000000c
 LC_LOAD_WEAK_DYLIB   = 0x80000018
 LC_REEXPORT_DYLIB    = 0x8000001f
 LC_LAZY_LOAD_DYLIB   = 0x00000020
 LC_LOAD_UPWARD_DYLIB = 0x80000023
 DYLIB_CMDS = {
-    LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB,
+    LC_ID_DYLIB, LC_LOAD_DYLIB, LC_LOAD_WEAK_DYLIB, LC_REEXPORT_DYLIB,
     LC_LAZY_LOAD_DYLIB, LC_LOAD_UPWARD_DYLIB,
 }
 CMD_NAMES = {
-    LC_LOAD_DYLIB: "LOAD_DYLIB", LC_LOAD_WEAK_DYLIB: "LOAD_WEAK_DYLIB",
-    LC_REEXPORT_DYLIB: "REEXPORT_DYLIB", LC_LAZY_LOAD_DYLIB: "LAZY_LOAD_DYLIB",
+    LC_ID_DYLIB: "ID_DYLIB", LC_LOAD_DYLIB: "LOAD_DYLIB",
+    LC_LOAD_WEAK_DYLIB: "LOAD_WEAK_DYLIB", LC_REEXPORT_DYLIB: "REEXPORT_DYLIB",
+    LC_LAZY_LOAD_DYLIB: "LAZY_LOAD_DYLIB",
     LC_LOAD_UPWARD_DYLIB: "LOAD_UPWARD_DYLIB",
 }
 
+# Theos 给 tweak 设置的默认 install name 是
+#   /Library/MobileSubstrate/DynamicLibraries/<name>.dylib
+# 这条字符串本身就带 MobileSubstrate / DynamicLibraries 两个越狱关键词，
+# 必须一起改成正常的 @rpath 形式。
+ID_PATH_MARKERS = (b"mobilesubstrate", b"dynamiclibraries", b"cydiasubstrate")
+
 # 如果二进制里还残留这些，说明源码仍在用 Substrate，替换后必然崩
 FATAL_RESIDUES = (b"MSHookMessageEx", b"MSHookFunction", b"MSHookClassPair", b"_logos_")
-SOFT_RESIDUES  = (b"CydiaSubstrate", b"libsubstrate", b"MobileSubstrate")
+# 这些是宿主 dyld 镜像扫描最容易认的越狱关键词，成品里必须一个都不剩
+SOFT_RESIDUES  = (b"CydiaSubstrate", b"libsubstrate", b"MobileSubstrate",
+                  b"DynamicLibraries", b"/Library/Frameworks/CydiaSubstrate")
 
 
 def thin_kind(raw4):
@@ -93,14 +108,26 @@ def process_thin(buf, off, label, do_write):
                 raw = bytes(buf[name_start:name_end])
                 name = raw.split(b"\x00", 1)[0]
                 deps.append((CMD_NAMES.get(cmd, hex(cmd)), name.decode("utf-8", "replace")))
-                if b"substrate" in name.lower():
-                    print("  [命中] %s -> %s" % (name.decode("utf-8", "replace"), SAFE_NAME.decode()))
+                low = name.lower()
+                replacement = None
+
+                if cmd == LC_ID_DYLIB and any(m in low for m in ID_PATH_MARKERS):
+                    # install name：越狱 tweak 路径 -> 正常的 @rpath 形式
+                    base = name.split(b"/")[-1] or b"ACEntry.dylib"
+                    replacement = b"@rpath/" + base + b"\x00"
+                elif cmd != LC_ID_DYLIB and b"substrate" in low:
+                    # 依赖：换成无害系统库，保持 ordinal 不变
+                    replacement = SAFE_NAME + b"\x00"
+
+                if replacement:
+                    print("  [命中] %s -> %s" %
+                          (name.decode("utf-8", "replace"),
+                           replacement[:-1].decode("utf-8", "replace")))
                     if do_write:
-                        new_name = SAFE_NAME + b"\x00"
-                        if len(new_name) > name_end - name_start:
+                        if len(replacement) > name_end - name_start:
                             raise ValueError("%s: 新名字放不下，放弃替换" % label)
-                        buf[name_start:name_end] = new_name + b"\x00" * (
-                            name_end - name_start - len(new_name))
+                        buf[name_start:name_end] = replacement + b"\x00" * (
+                            name_end - name_start - len(replacement))
                         # 若原本是 reexport / lazy / upward，降级成普通 LOAD_DYLIB，
                         # 避免重复导出 libobjc 符号或改变加载语义
                         if cmd in (LC_REEXPORT_DYLIB, LC_LAZY_LOAD_DYLIB, LC_LOAD_UPWARD_DYLIB):
@@ -172,13 +199,15 @@ def main():
     print("Substrate 依赖替换数: %d" % total)
 
     if not args.report:
-        for r in SOFT_RESIDUES:
-            if r in buf:
-                print("[WARN] 二进制里仍有字符串残留: %s" % r.decode())
+        left = [r.decode() for r in SOFT_RESIDUES if r in buf]
         dest = args.output or args.path
         with open(dest, "wb") as f:
             f.write(buf)
         print("已写出: %s" % dest)
+        if left:
+            print("[FATAL] 成品里仍残留越狱关键词: %s" % ", ".join(left), file=sys.stderr)
+            return 3
+        print("[OK] 越狱关键词字节级扫描：零残留")
     return 0
 
 
