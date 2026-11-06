@@ -3,6 +3,7 @@
 //
 #import "ACRecognition.h"
 #import <Vision/Vision.h>
+#import <math.h>
 
 @implementation ACHit
 @end
@@ -355,9 +356,9 @@ static BOOL ACContainsChinese(NSString *s) {
                    regions:nil completion:completion];
 }
 
-#pragma mark - 识图（灰度 NCC 模板匹配）
+#pragma mark - 识图（灰度 NCC 模板匹配 / 金字塔加速）
 
-static NSData * ACGrayData(UIImage *image, int *w, int *h) {
+static NSData *ACGrayData(UIImage *image, int *w, int *h) {
     if (!image || !image.CGImage) return nil;
     CGImageRef cg = image.CGImage;
     int W = (int)CGImageGetWidth(cg), H = (int)CGImageGetHeight(cg);
@@ -373,82 +374,178 @@ static NSData * ACGrayData(UIImage *image, int *w, int *h) {
     return buf;
 }
 
-static double ACNCC(const uint8_t *big, int BW, const uint8_t *tpl, int TW, int TH,
-                    int ox, int oy, double threshold) {
+// f 倍 box 降采样：粗扫在小图上逐像素跑，既不会跳过真实位置，也不会卡死主线程
+static NSData *ACDownGray(const uint8_t *src, int W, int H, int f, int *oW, int *oH) {
+    if (!src || f < 2) return nil;
+    int nw = W / f, nh = H / f;
+    if (nw < 8 || nh < 8) return nil;
+    NSMutableData *buf = [NSMutableData dataWithLength:(size_t)nw * nh];
+    uint8_t *d = (uint8_t *)buf.mutableBytes;
+    long ff = (long)f * f;
+    for (int y = 0; y < nh; y++) {
+        for (int x = 0; x < nw; x++) {
+            long s = 0;
+            for (int j = 0; j < f; j++) {
+                const uint8_t *row = src + (size_t)(y * f + j) * W + x * f;
+                for (int i = 0; i < f; i++) s += row[i];
+            }
+            d[y * nw + x] = (uint8_t)(s / ff);
+        }
+    }
+    *oW = nw; *oH = nh;
+    return buf;
+}
+
+// 模板统计量预先算好；每个候选位置只算大图这一块的统计 + 互相关
+static void ACTemplateStats(const uint8_t *T, int TW, int TH, double *mean, double *var) {
     double st = 0, stt = 0;
     long n = (long)TW * TH;
-    for (int y = 0; y < TH; y++) for (int x = 0; x < TW; x++) {
-        uint8_t v = tpl[y*TW + x]; st += v; stt += (double)v * v;
-    }
-    double meanT = st / n, varT = stt / n - meanT * meanT;
-    if (varT < 1) return 0;
+    for (long i = 0; i < n; i++) { double v = T[i]; st += v; stt += v * v; }
+    *mean = st / n;
+    *var = stt / n - (*mean) * (*mean);
+}
 
+static double ACNCCFast(const uint8_t *B, int BW, const uint8_t *T, int TW, int TH,
+                        int ox, int oy, double meanT, double varT) {
     double sb = 0, sbb = 0, sbt = 0;
-    for (int y = 0; y < TH; y++) for (int x = 0; x < TW; x++) {
-        uint8_t b = big[(oy+y)*BW + (ox+x)];
-        uint8_t t = tpl[y*TW + x];
-        sb += b; sbb += (double)b*b; sbt += (double)b*t;
+    long n = (long)TW * TH;
+    for (int y = 0; y < TH; y++) {
+        const uint8_t *br = B + (size_t)(oy + y) * BW + ox;
+        const uint8_t *tr = T + (size_t)y * TW;
+        for (int x = 0; x < TW; x++) {
+            double b = br[x], t = tr[x];
+            sb += b; sbb += b * b; sbt += b * t;
+        }
     }
     double meanB = sb / n;
-    double cov = sbt / n - meanB * meanT;
     double varB = sbb / n - meanB * meanB;
-    if (varB < 1) return 0;
-    return cov / sqrt(varB * varT);
+    if (varB < 1 || varT < 1) return 0;
+    double r = (sbt / n - meanB * meanT) / sqrt(varB * varT);
+    return r > 0 ? r : 0;
 }
 
 - (NSArray<ACHit *> *)matchImages:(NSArray<NSString *> *)imageBase64
                           regions:(NSArray<NSValue *> *)regions
                        similarity:(double)similarity
                             image:(UIImage *)image {
+    return [self matchImages:imageBase64 regions:regions similarity:similarity
+                       image:image bestScoreOut:NULL];
+}
+
+- (NSArray<ACHit *> *)matchImages:(NSArray<NSString *> *)imageBase64
+                          regions:(NSArray<NSValue *> *)regions
+                       similarity:(double)similarity
+                            image:(UIImage *)image
+                     bestScoreOut:(double *)bestScoreOut {
     NSMutableArray *hits = [NSMutableArray array];
+    if (bestScoreOut) *bestScoreOut = 0;
     if (!image || !imageBase64.count) return hits;
 
     int BW = 0, BH = 0;
     NSData *big = ACGrayData(image, &BW, &BH);
     if (!big) return hits;
-    const uint8_t *B = big.bytes;
+    const uint8_t *B = (const uint8_t *)big.bytes;
+    double threshold = similarity > 0.05 ? MIN(similarity, 0.99) : 0.75;
+
+    // 识别区域：UIKit 点 → 位图像素。模板比区域还大就退回全屏（旧逻辑会直接放弃匹配）
+    CGRect searchPx = CGRectMake(0, 0, BW, BH);
+    if (regions.count) {
+        CGRect u = CGRectZero;
+        for (NSValue *v in regions)
+            u = CGRectIsEmpty(u) ? v.CGRectValue : CGRectUnion(u, v.CGRectValue);
+        CGFloat s = image.scale > 0 ? image.scale : 1.0;
+        CGRect r = CGRectIntersection(CGRectMake(u.origin.x * s, u.origin.y * s,
+                                                 u.size.width * s, u.size.height * s), searchPx);
+        if (!CGRectIsEmpty(r) && r.size.width > 32 && r.size.height > 32) searchPx = r;
+    }
 
     for (NSString *b64 in imageBase64) {
-        NSData *d = [[NSData alloc] initWithBase64EncodedString:b64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
+        NSData *d = [[NSData alloc] initWithBase64EncodedString:b64
+                        options:NSDataBase64DecodingIgnoreUnknownCharacters];
         UIImage *tplImg = d ? [UIImage imageWithData:d scale:1.0] : nil;
         int TW = 0, TH = 0;
         NSData *tpl = ACGrayData(tplImg, &TW, &TH);
         if (!tpl || TW < 4 || TH < 4 || TW > BW || TH > BH) continue;
-        const uint8_t *T = tpl.bytes;
+        const uint8_t *T = (const uint8_t *)tpl.bytes;
 
-        CGRect search = CGRectMake(0, 0, BW, BH);
-        if (regions.count) {
-            CGRect u = CGRectZero;
-            for (NSValue *v in regions) u = CGRectIsEmpty(u) ? v.CGRectValue : CGRectUnion(u, v.CGRectValue);
-            CGFloat s = image.scale > 0 ? image.scale : 1.0;
-            search = CGRectMake(MAX(0, u.origin.x*s), MAX(0, u.origin.y*s),
-                                MIN(BW, u.size.width*s), MIN(BH, u.size.height*s));
-        }
-        int x0 = (int)search.origin.x, y0 = (int)search.origin.y;
-        int x1 = MIN(BW - TW, (int)CGRectGetMaxX(search) - TW);
-        int y1 = MIN(BH - TH, (int)CGRectGetMaxY(search) - TH);
-        if (x1 < x0 || y1 < y0) continue;
+        double meanT = 0, varT = 0;
+        ACTemplateStats(T, TW, TH, &meanT, &varT);
+        if (varT < 1) continue;   // 纯色模板没有可匹配的特征，框选时请带上文字或边框
 
-        // 步长自适应：大图粗扫，命中附近再细扫
-        int step = MAX(2, MIN(TW, TH) / 4);
-        double best = 0; int bx = -1, by = -1;
-        for (int y = y0; y <= y1; y += step) {
-            for (int x = x0; x <= x1; x += step) {
-                double s = ACNCC(B, BW, T, TW, TH, x, y, similarity);
-                if (s > best) { best = s; bx = x; by = y; }
-            }
-        }
-        if (step > 1 && bx >= 0) {
-            for (int y = MAX(y0, by-step); y <= MIN(y1, by+step); y++) {
-                for (int x = MAX(x0, bx-step); x <= MIN(x1, bx+step); x++) {
-                    double s = ACNCC(B, BW, T, TW, TH, x, y, similarity);
-                    if (s > best) { best = s; bx = x; by = y; }
+        int f = (int)(MIN(TW, TH) / 28);
+        if (f < 2) f = 2;
+        if (f > 12) f = 12;
+
+        // ① 缩略图粗扫：逐像素，不跳格
+        int SW = 0, SH = 0, STW = 0, STH = 0;
+        NSData *smallB = ACDownGray(B, BW, BH, f, &SW, &SH);
+        NSData *smallT = ACDownGray(T, TW, TH, f, &STW, &STH);
+        int sbx = -1, sby = -1;
+        if (smallB && smallT && STW >= 4 && STH >= 4 && STW <= SW && STH <= SH) {
+            const uint8_t *SB = (const uint8_t *)smallB.bytes;
+            const uint8_t *ST = (const uint8_t *)smallT.bytes;
+            double smT = 0, svT = 0;
+            ACTemplateStats(ST, STW, STH, &smT, &svT);
+            int sx0 = (int)MAX(0, floor(searchPx.origin.x / f));
+            int sy0 = (int)MAX(0, floor(searchPx.origin.y / f));
+            int sx1 = (int)MIN(SW - STW, floor(CGRectGetMaxX(searchPx) / f) - STW);
+            int sy1 = (int)MIN(SH - STH, floor(CGRectGetMaxY(searchPx) / f) - STH);
+            if (svT >= 1 && sx1 >= sx0 && sy1 >= sy0) {
+                double bestS = 0;
+                for (int y = sy0; y <= sy1; y++) {
+                    for (int x = sx0; x <= sx1; x++) {
+                        double s = ACNCCFast(SB, SW, ST, STW, STH, x, y, smT, svT);
+                        if (s > bestS) { bestS = s; sbx = x; sby = y; }
+                    }
                 }
             }
         }
-        if (best >= similarity && bx >= 0) {
+
+        int x0p = (int)MAX(0, floor(searchPx.origin.x));
+        int y0p = (int)MAX(0, floor(searchPx.origin.y));
+        int x1p = (int)MIN(BW - TW, ceil(CGRectGetMaxX(searchPx)) - TW);
+        int y1p = (int)MIN(BH - TH, ceil(CGRectGetMaxY(searchPx)) - TH);
+        if (x1p < x0p || y1p < y0p) continue;
+
+        double best = 0; int bx = -1, by = -1;
+        if (sbx >= 0) {
+            // ② 映射回原图，在 ±(f+1) 像素内用原始模板精算真实分数
+            int cx = sbx * f, cy = sby * f, rad = f + 1;
+            int lx = MAX(x0p, cx - rad), rx = MIN(x1p, cx + rad);
+            int ly = MAX(y0p, cy - rad), ry = MIN(y1p, cy + rad);
+            int step = ((long)TW * TH > 160000) ? 2 : 1;
+            for (int y = ly; y <= ry; y += step) {
+                for (int x = lx; x <= rx; x += step) {
+                    double s = ACNCCFast(B, BW, T, TW, TH, x, y, meanT, varT);
+                    if (s > best) { best = s; bx = x; by = y; }
+                }
+            }
+        } else {
+            // ③ 模板太小没生成缩略图时，原图有限步长兜底 + 最佳点附近精修
+            int step = MAX(1, (int)(MIN(TW, TH) / 8));
+            if (step > 6) step = 6;
+            for (int y = y0p; y <= y1p; y += step) {
+                for (int x = x0p; x <= x1p; x += step) {
+                    double s = ACNCCFast(B, BW, T, TW, TH, x, y, meanT, varT);
+                    if (s > best) { best = s; bx = x; by = y; }
+                }
+            }
+            if (bx >= 0) {
+                int lx = MAX(x0p, bx - step), rx = MIN(x1p, bx + step);
+                int ly = MAX(y0p, by - step), ry = MIN(y1p, by + step);
+                for (int y = ly; y <= ry; y++) {
+                    for (int x = lx; x <= rx; x++) {
+                        double s = ACNCCFast(B, BW, T, TW, TH, x, y, meanT, varT);
+                        if (s > best) { best = s; bx = x; by = y; }
+                    }
+                }
+            }
+        }
+
+        if (bestScoreOut && best > *bestScoreOut) *bestScoreOut = best;
+        if (best >= threshold && bx >= 0) {
             CGFloat scale = image.scale > 0 ? image.scale : 1.0;
-            CGRect r = CGRectMake(bx/scale, by/scale, TW/scale, TH/scale);
+            CGRect r = CGRectMake(bx / scale, by / scale, TW / scale, TH / scale);
             ACHit *h = [[ACHit alloc] init];
             h.rect = r;
             h.center = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));

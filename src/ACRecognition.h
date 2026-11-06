@@ -54,10 +54,17 @@
                                 NSArray<NSString *> *lines,
                                 NSString *errorText))completion;
 
-// 识图：模板匹配（灰度归一化互相关，降采样加速）
+// 识图：模板匹配（灰度归一化互相关，金字塔降采样加速）
 - (NSArray<ACHit *> *)matchImages:(NSArray<NSString *> *)imageBase64
                           regions:(NSArray<NSValue *> *)regions
                        similarity:(double)similarity
                             image:(UIImage *)image;
+
+// 识图测试：同上，但额外回传「全屏最佳相似度」，手机上据此判断阈值该填多少
+- (NSArray<ACHit *> *)matchImages:(NSArray<NSString *> *)imageBase64
+                          regions:(NSArray<NSValue *> *)regions
+                       similarity:(double)similarity
+                            image:(UIImage *)image
+                     bestScoreOut:(double *)bestScoreOut;
 
 @end

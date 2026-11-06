@@ -18,7 +18,7 @@
         _swipeSteps = 20;
         _swipeDurationMs = 300;
         _waitMs = 500;
-        _similarity = 0.85;
+        _similarity = 0.75;
         _playbackSpeed = 1.0;
         _points = [NSMutableArray array];
         _tracks = [NSMutableArray array];
@@ -74,7 +74,7 @@
     a.preciseText          = ACBool(dict, @"识字精确模式", @"preciseText", NO);
     a.clickTargetOnSuccess = ACBool(dict, @"识别成功后点击目标", @"clickTargetOnSuccess", YES);
     a.waitMs        = (NSInteger)ACNum(dict, @"等待时间", @"waitMs", 500);
-    a.similarity    = ACNum(dict, @"匹配相似度", @"similarity", 0.85);
+    a.similarity    = ACNum(dict, @"匹配相似度", @"similarity", 0.75);
     // 识字动作里相似度 = 最低识别置信度。旧示范脚本里的 0.80 会把中文结果几乎
     // 全部过滤掉，加载时统一收敛到 0.30（执行层还有 0.5 上限保护）。
     if (a.type == ACActionTypeFindText && a.similarity > 0.5) a.similarity = 0.30;

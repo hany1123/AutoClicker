@@ -11,9 +11,15 @@
 #import "ACFloatingPanel.h"
 #import "ACRecognition.h"
 #import <math.h>
+#import <stdlib.h>
 
 #define EDText  [UIColor colorWithWhite:0.15 alpha:1]
 #define EDMuted [UIColor colorWithWhite:0.45 alpha:1]
+
+// 识图/识色相似度：只接受 0.05~0.99，超范围就回落到默认值，别让 0.85 把匹配卡死
+static double ACSim(double v, double def) {
+    return (v > 0.05 && v <= 0.99) ? v : def;
+}
 
 // 输入框左侧固定标签：有值时 placeholder 会消失，必须给每个框一个看得懂的名字
 static NSString *ACShortLabel(NSString *label) {
@@ -64,6 +70,10 @@ static NSString *ACShortLabel(NSString *label) {
 - (void)pickRect:(void (^)(CGRect r))cb;
 - (void)captureColorAt:(CGPoint)p forAction:(ACAction *)a index:(NSInteger)idx;
 - (void)captureTemplateInRect:(CGRect)r forAction:(ACAction *)a index:(NSInteger)idx;
+- (void)reopenEditorForAction:(ACAction *)a index:(NSInteger)idx host:(UIWindow *)host;
+- (void)testRecognitionForAction:(ACAction *)a index:(NSInteger)idx
+                           alert:(UIAlertController *)ac specCount:(NSInteger)spec;
+- (void)showRecognitionResult:(NSString *)text action:(ACAction *)a index:(NSInteger)idx;
 @end
 
 @implementation ACActionEditor
@@ -200,7 +210,9 @@ static NSString *ACShortLabel(NSString *label) {
     // 识字动作单独给一份说明；六个框的完整版和旧版四框分别对应，别对不上号
     NSArray *firstPair = pairs.count ? pairs.firstObject : nil;
     NSString *firstLabel = firstPair.count ? [firstPair[0] description] : @"";
-    BOOL isFindText = [firstLabel hasPrefix:@"要识别的文字"];
+    BOOL isFindText  = [firstLabel hasPrefix:@"要识别的文字"];
+    BOOL isFindImage = [firstLabel hasPrefix:@"识别区域"];
+    BOOL isFindColor = [firstLabel hasPrefix:@"识色坐标"];
     NSString *msg;
     if (isFindText && pairs.count >= 6) {
         msg = @"每个框左边蓝色的字就是它的名字。\n"
@@ -211,6 +223,16 @@ static NSString *ACShortLabel(NSString *label) {
         msg = @"① 要找的文字(*通配) ② 认到就点1/0\n"
               @"③ 中文填1 ④ 间隔ms\n"
               @"每个框左边蓝色的字就是它的名字。";
+    } else if (isFindImage) {
+        msg = @"🖼 点下方「屏幕框选图案做模板」即可在手机上做模板，不用电脑。\n"
+              @"框选时请带上文字/边框，别只框一块纯色。\n"
+              @"② 相似度建议 0.70~0.80；先用「识图测试」看最佳分数。\n"
+              @"① 识别区域留空 = 全屏查找（图案位置变了也能找到）。";
+    } else if (isFindColor) {
+        msg = @"🎨 点下方「屏幕取色」自动填坐标 + 真实颜色。\n"
+              @"② 颜色是 6 位十六进制，不带 #。\n"
+              @"③ 相似度越高越严格，建议 0.75。\n"
+              @"可先用「识色测试」看当前屏幕每个点的实际颜色。";
     } else {
         msg = [NSString stringWithFormat:@"每个框左边蓝色的字就是它的名字。\n"
                @"坐标单位是点(pt)不是像素（像素÷3）。本机范围 0~%.0f, 0~%.0f",
@@ -291,6 +313,7 @@ static NSString *ACShortLabel(NSString *label) {
     w.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.25];
     w.rootViewController = [[UIViewController alloc] init];
     w.hidden = NO;
+    w.accessibilityIdentifier = @"LBB5_AC_WINDOW";  // 取点/框选/录制条都不能被截进模板图或 OCR 图
     if (@available(iOS 13.0, *)) {
         for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
             if ([scene isKindOfClass:[UIWindowScene class]]) { w.windowScene = (UIWindowScene *)scene; break; }
@@ -332,6 +355,7 @@ static NSString *ACShortLabel(NSString *label) {
     w.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.25];
     w.rootViewController = [[UIViewController alloc] init];
     w.hidden = NO;
+    w.accessibilityIdentifier = @"LBB5_AC_WINDOW";  // 取点/框选/录制条都不能被截进模板图或 OCR 图
     if (@available(iOS 13.0, *)) {
         for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
             if ([scene isKindOfClass:[UIWindowScene class]]) { w.windowScene = (UIWindowScene *)scene; break; }
@@ -387,9 +411,22 @@ static NSString *ACShortLabel(NSString *label) {
     }
 }
 
+// 取色 / 截模板前把插件面板全部让开：遮罩、编辑窗、悬浮球都不能混进截图
+- (void)reopenEditorForAction:(ACAction *)a index:(NSInteger)idx host:(UIWindow *)host {
+    __weak typeof(self) weak = self;
+    host.hidden = NO;
+    [host makeKeyAndVisible];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [weak editActionFull:a index:idx];
+    });
+}
+
 // 屏幕取色：点一下就把该点坐标 + 真实 RGB 一起写进识色动作
 - (void)captureColorAt:(CGPoint)p forAction:(ACAction *)a index:(NSInteger)idx {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
+    UIWindow *host = _host;
+    host.hidden = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         ACRecognition *r = [ACRecognition shared];
         UIImage *shot = [r screenshot];
@@ -399,163 +436,46 @@ static NSString *ACShortLabel(NSString *label) {
         [[ACConfig shared] saveCurrentIfNeeded];
         [[ACFloatingPanel shared] flashToast:
             [NSString stringWithFormat:@"🎨 已取色 #%06lX @(%.0f, %.0f)", (long)rgb, p.x, p.y]];
-        [self editActionFull:a index:idx];
+        [self reopenEditorForAction:a index:idx host:host];
     });
 }
 
-// 屏幕框选 → 裁图 → base64 模板 + 同时把该区域设为搜索范围
+// 屏幕框选 → 裁图 → base64 模板（不限制搜索区域，图案位置变了也能全屏找到）
 - (void)captureTemplateInRect:(CGRect)r forAction:(ACAction *)a index:(NSInteger)idx {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
+    UIWindow *host = _host;
+    host.hidden = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         ACRecognition *rec = [ACRecognition shared];
         UIImage *shot = [rec screenshot];
         NSString *b64 = [rec templateBase64ForRect:r image:shot];
         if (b64.length) {
-            // 只存模板图，不自动限制搜索区域：图案位置变了也能全屏找到
             [a.imageBase64 addObject:b64];
             [[ACConfig shared] saveCurrentIfNeeded];
-            [[ACFloatingPanel shared] flashToast:@"🖼 模板图已保存，运行时全屏查找"];
+            [[ACFloatingPanel shared] flashToast:[NSString stringWithFormat:
+                @"🖼 模板已保存（%.0f×%.0f pt，共 %lu 张）\n请用「识图测试」验证，别只框纯色",
+                r.size.width, r.size.height, (unsigned long)a.imageBase64.count]];
         } else {
-            [[ACFloatingPanel shared] flashToast:@"截屏失败，请重新框选一次"];
+            [[ACFloatingPanel shared] flashToast:@"截屏失败，请重新框选一次（区域别太小）"];
         }
-        [self editActionFull:a index:idx];
+        [self reopenEditorForAction:a index:idx host:host];
     });
 }
 
 #pragma mark - 各类型编辑
 
+// 旧版四框编辑器已废弃：所有动作统一走 editActionFull（手机端框选识图 / 屏幕取色都在这里）。
+// 保留这个入口只是防止还有旧调用，绝不能再弹「暂不支持手机端制作」。
 - (void)editAction:(ACAction *)a index:(NSInteger)idx {
-    NSString *head = [NSString stringWithFormat:@"第 %ld 个 · %@", (long)idx + 1, ACActionTypeName(a.type)];
-    __weak typeof(self) weak = self;
-
-    void (^sortAndDelete)(UIAlertController *) = ^(UIAlertController *ac) {
-        [ac addAction:[UIAlertAction actionWithTitle:@"⬆️ 上移" style:UIAlertActionStyleDefault
-            handler:^(UIAlertAction *t) { [weak moveUp:idx]; }]];
-        [ac addAction:[UIAlertAction actionWithTitle:@"⬇️ 下移" style:UIAlertActionStyleDefault
-            handler:^(UIAlertAction *t) { [weak moveDown:idx]; }]];
-        [ac addAction:[UIAlertAction actionWithTitle:@"🗑 删除此动作" style:UIAlertActionStyleDestructive
-            handler:^(UIAlertAction *t) { [weak deleteAt:idx]; }]];
-    };
-    void (^pickXY)(UIAlertController *) = ^(UIAlertController *ac) {
-        [ac addAction:[UIAlertAction actionWithTitle:@"📍 在屏幕上选点" style:UIAlertActionStyleDefault
-            handler:^(UIAlertAction *t) {
-                a.x = [ac.textFields[0].text doubleValue] ?: a.x;
-                a.y = [ac.textFields[1].text doubleValue] ?: a.y;
-                [ac dismissViewControllerAnimated:YES completion:^{
-                    [weak pickPoint:^(CGPoint p) {
-                        a.x = p.x; a.y = p.y;
-                        [[ACConfig shared] saveCurrentIfNeeded];
-                        [weak editAction:a index:idx];
-                    }];
-                }];
-            }]];
-    };
-
-    switch (a.type) {
-        case ACActionTypeTap:
-        case ACActionTypeDoubleTap:
-        case ACActionTypeLongPress: {
-            NSInteger hold = (a.type == ACActionTypeTap) ? a.tapHoldMs
-                           : (a.type == ACActionTypeLongPress) ? a.longPressMs : a.doubleTapHoldMs;
-            [self runEditor:head
-                fields:@[@[@"坐标X", [NSString stringWithFormat:@"%.0f", a.x]],
-                         @[@"坐标Y", [NSString stringWithFormat:@"%.0f", a.y]],
-                         @[@"按下时长(毫秒)", [NSString stringWithFormat:@"%ld", (long)hold]],
-                         @[@"执行次数", [NSString stringWithFormat:@"%ld", (long)a.repeatCount]]]
-                onSave:^(NSArray<NSString *> *vals) {
-                    a.x = [vals[0] doubleValue]; a.y = [vals[1] doubleValue];
-                    if (a.type == ACActionTypeTap) a.tapHoldMs = (NSInteger)[vals[2] integerValue];
-                    else if (a.type == ACActionTypeLongPress) a.longPressMs = (NSInteger)[vals[2] integerValue];
-                    else { a.doubleTapHoldMs = (NSInteger)[vals[2] integerValue]; a.doubleTapGapMs = 120; }
-                    a.repeatCount = (NSInteger)[vals[3] integerValue] ?: 1;
-                }
-                 extra:^(UIAlertController *ac) { pickXY(ac); sortAndDelete(ac); }];
-            break;
-        }
-        case ACActionTypeSwipe: {
-            [self runEditor:head
-                fields:@[@[@"滑动起点X", [NSString stringWithFormat:@"%.0f", a.swipeStart.x]],
-                         @[@"滑动起点Y", [NSString stringWithFormat:@"%.0f", a.swipeStart.y]],
-                         @[@"滑动终点X", [NSString stringWithFormat:@"%.0f", a.swipeEnd.x]],
-                         @[@"滑动终点Y", [NSString stringWithFormat:@"%.0f", a.swipeEnd.y]],
-                         @[@"滑动步数(越大越平滑)", [NSString stringWithFormat:@"%ld", (long)a.swipeSteps]],
-                         @[@"滑动时间(毫秒，越小越快)", [NSString stringWithFormat:@"%ld", (long)a.swipeDurationMs]]]
-                onSave:^(NSArray<NSString *> *vals) {
-                    a.swipeStart = CGPointMake([vals[0] doubleValue], [vals[1] doubleValue]);
-                    a.swipeEnd   = CGPointMake([vals[2] doubleValue], [vals[3] doubleValue]);
-                    a.swipeSteps = (NSInteger)[vals[4] integerValue] ?: 20;
-                    a.swipeDurationMs = (NSInteger)[vals[5] integerValue] ?: 300;
-                }
-                 extra:^(UIAlertController *ac) { sortAndDelete(ac); }];
-            break;
-        }
-        case ACActionTypeWait: {
-            [self runEditor:head
-                fields:@[@[@"等待时长(毫秒)", [NSString stringWithFormat:@"%ld", (long)a.waitMs]]]
-                onSave:^(NSArray<NSString *> *vals) { a.waitMs = (NSInteger)[vals[0] integerValue]; }
-                 extra:^(UIAlertController *ac) { sortAndDelete(ac); }];
-            break;
-        }
-        case ACActionTypeFindText: {
-            [self runEditor:head
-                fields:@[@[@"要识别的文字(多个用逗号隔开)", [a.texts componentsJoinedByString:@","]],
-                         @[@"命中后点击(1=是 0=否)", [NSString stringWithFormat:@"%ld", (long)a.clickTargetOnSuccess]],
-                         @[@"精确模式(1=精确 0=快速)", [NSString stringWithFormat:@"%ld", (long)a.preciseText]],
-                         @[@"每次动作等待(毫秒)", [NSString stringWithFormat:@"%ld", (long)a.perActionWaitMs]]]
-                onSave:^(NSArray<NSString *> *vals) {
-                    NSMutableArray *ts = [NSMutableArray array];
-                    for (NSString *t in [vals[0] componentsSeparatedByCharactersInSet:
-                         [NSCharacterSet characterSetWithCharactersInString:@",，"]]) {
-                        NSString *s = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-                        if (s.length) [ts addObject:s];
-                    }
-                    if (ts.count) a.texts = ts;
-                    a.clickTargetOnSuccess = [vals[1] integerValue] != 0;
-                    a.preciseText = [vals[2] integerValue] != 0;
-                    a.perActionWaitMs = (NSInteger)[vals[3] integerValue];
-                }
-                 extra:^(UIAlertController *ac) { sortAndDelete(ac); }];
-            break;
-        }
-        case ACActionTypeRecord: {
-            [self runEditor:[NSString stringWithFormat:@"%@（已录 %lu 个事件）", head,
-                             (unsigned long)a.recordEvents.count]
-                fields:@[@[@"回放倍数(1=原速)", [NSString stringWithFormat:@"%.2f", a.playbackSpeed]]]
-                onSave:^(NSArray<NSString *> *vals) {
-                    a.playbackSpeed = [vals[0] doubleValue] ?: 1.0;
-                }
-                 extra:^(UIAlertController *ac) {
-                    [ac addAction:[UIAlertAction actionWithTitle:@"⏺ 重新录制（去屏幕上操作）"
-                        style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
-                            [weak startRecordingFor:a];
-                        }]];
-                    sortAndDelete(ac);
-                }];
-            break;
-        }
-        case ACActionTypeFindImage:
-        case ACActionTypeFindColor: {
-            UIAlertController *ac = [UIAlertController alertControllerWithTitle:head
-                message:@"识图/识色需要截图取模板，请在电脑上编辑脚本 JSON 后放到\nDocuments/连点器5.0配置/脚本/\n（此类型暂不支持手机端制作）"
-                preferredStyle:UIAlertControllerStyleAlert];
-            [ac addAction:[UIAlertAction actionWithTitle:@"⬆️ 上移" style:UIAlertActionStyleDefault
-                handler:^(UIAlertAction *t) { [weak moveUp:idx]; }]];
-            [ac addAction:[UIAlertAction actionWithTitle:@"⬇️ 下移" style:UIAlertActionStyleDefault
-                handler:^(UIAlertAction *t) { [weak moveDown:idx]; }]];
-            [ac addAction:[UIAlertAction actionWithTitle:@"🗑 删除此动作" style:UIAlertActionStyleDestructive
-                handler:^(UIAlertAction *t) { [weak deleteAt:idx]; }]];
-            [ac addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleCancel handler:nil]];
-            [_host.rootViewController presentViewController:ac animated:YES completion:nil];
-            break;
-        }
-    }
+    [self editActionFull:a index:idx];
 }
 
 #pragma mark - 添加动作
 
 - (void)addAction {
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"添加动作"
-        message:@"选类型，加完自动进入编辑（可屏幕选点）" preferredStyle:UIAlertControllerStyleActionSheet];
+        message:@"选类型，加完自动进入完整编辑\n点击/滑动可屏幕选点 · 识图可框选图案 · 识色可屏幕取色"
+        preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weak = self;
     NSDictionary *types = @{@"点击": @(ACActionTypeTap),
                             @"双击": @(ACActionTypeDoubleTap),
@@ -576,12 +496,20 @@ static NSString *ACShortLabel(NSString *label) {
                     a.x = [UIScreen mainScreen].bounds.size.width / 2;
                     a.y = [UIScreen mainScreen].bounds.size.height / 2;
                 }
+                // 识别类动作给一套开箱即用的默认值：
+                // 认到就点、阈值别太高（0.85 的 NCC 在真实屏幕上几乎永远达不到）、中文走精确档
+                if (a.type == ACActionTypeFindText || a.type == ACActionTypeFindImage ||
+                    a.type == ACActionTypeFindColor) {
+                    a.clickTargetOnSuccess = YES;
+                    a.similarity = (a.type == ACActionTypeFindText) ? 0.30 : 0.75;
+                }
+                if (a.type == ACActionTypeFindText) a.preciseText = YES;
                 [[ACConfig shared].actions addObject:a];
                 [[ACConfig shared] saveCurrentIfNeeded];
                 NSInteger idx = (NSInteger)[ACConfig shared].actions.count - 1;
                 [weak reload];
                 if (a.type == ACActionTypeRecord) [weak startRecordingFor:a];
-                else [weak editAction:a index:idx];
+                else [weak editActionFull:a index:idx];   // ★ 完整编辑器（含手机端框选识图/取色）
             }]];
     }
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -710,6 +638,15 @@ static NSArray *ACColorsFromString(NSString *s) {
             [weak applyEditFields:vals toAction:a specCount:spec];
         }
         extra:^(UIAlertController *ac) {
+            // 离开弹窗去屏幕框选/取色/测试之前，先把框里改过的值写回动作，避免白填
+            void (^commitFields)(void) = ^{
+                NSMutableArray<NSString *> *vals = [NSMutableArray array];
+                for (UITextField *tf in ac.textFields) [vals addObject:tf.text ?: @""];
+                if ((NSInteger)vals.count >= spec + 2) {
+                    [weak applyEditFields:vals toAction:a specCount:spec];
+                    [[ACConfig shared] saveCurrentIfNeeded];
+                }
+            };
             // —— 屏幕选点 ——
             void (^commitXY)(void) = ^{
                 if (ac.textFields.count >= 2) {
@@ -766,12 +703,14 @@ static NSArray *ACColorsFromString(NSString *s) {
             if (a.type == ACActionTypeFindColor) {
                 [ac addAction:[UIAlertAction actionWithTitle:@"🎨 屏幕取色（自动填坐标+颜色）" style:UIAlertActionStyleDefault
                     handler:^(UIAlertAction *t) {
+                        commitFields();
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak pickPoint:^(CGPoint p) { [weak captureColorAt:p forAction:a index:idx]; }];
                         }];
                     }]];
                 [ac addAction:[UIAlertAction actionWithTitle:@"📍 只加坐标（颜色手填）" style:UIAlertActionStyleDefault
                     handler:^(UIAlertAction *t) {
+                        commitFields();
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak pickPoint:^(CGPoint p) {
                                 [a.colorPoints addObject:[NSValue valueWithCGPoint:p]];
@@ -782,16 +721,23 @@ static NSArray *ACColorsFromString(NSString *s) {
                             }];
                         }];
                     }]];
+                [ac addAction:[UIAlertAction actionWithTitle:@"🧪 识色测试（看每个点当前颜色）"
+                    style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
+                        commitFields();
+                        [weak testRecognitionForAction:a index:idx alert:ac specCount:spec];
+                    }]];
             }
             if (a.type == ACActionTypeFindImage) {
                 [ac addAction:[UIAlertAction actionWithTitle:@"🖼 屏幕框选图案做模板（推荐）" style:UIAlertActionStyleDefault
                     handler:^(UIAlertAction *t) {
+                        commitFields();
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak pickRect:^(CGRect r) { [weak captureTemplateInRect:r forAction:a index:idx]; }];
                         }];
                     }]];
                 [ac addAction:[UIAlertAction actionWithTitle:@"📍 屏幕选区域中心(默认100×100)" style:UIAlertActionStyleDefault
                     handler:^(UIAlertAction *t) {
+                        commitFields();
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak pickPoint:^(CGPoint p) {
                                 [a.regions addObject:[NSValue valueWithCGRect:
@@ -800,6 +746,19 @@ static NSArray *ACColorsFromString(NSString *s) {
                                 [weak editActionFull:a index:idx];
                             }];
                         }];
+                    }]];
+                [ac addAction:[UIAlertAction actionWithTitle:@"🧪 识图测试（当前屏幕，看最佳相似度）"
+                    style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
+                        commitFields();
+                        [weak testRecognitionForAction:a index:idx alert:ac specCount:spec];
+                    }]];
+                [ac addAction:[UIAlertAction actionWithTitle:@"🗑 清空所有模板" style:UIAlertActionStyleDestructive
+                    handler:^(UIAlertAction *t) {
+                        [a.imageBase64 removeAllObjects];
+                        [a.regions removeAllObjects];
+                        [[ACConfig shared] saveCurrentIfNeeded];
+                        [weak reload];
+                        [[ACFloatingPanel shared] flashToast:@"🗑 模板已清空，可以重新框选"];
                     }]];
                 [ac addAction:[UIAlertAction actionWithTitle:@"📋 从剪贴板导入(base64，备用)" style:UIAlertActionStyleDefault
                     handler:^(UIAlertAction *t) {
@@ -887,12 +846,12 @@ static NSArray *ACColorsFromString(NSString *s) {
         case ACActionTypeFindColor:
             a.colorPoints = [ACPointsFromString(s(0)) mutableCopy];
             a.colorValues = [ACColorsFromString(s(1)) mutableCopy];
-            a.similarity = [s(2) doubleValue] ?: 0.8;
+            a.similarity = ACSim([s(2) doubleValue], 0.75);
             a.clickTargetOnSuccess = [s(3) integerValue] != 0;
             break;
         case ACActionTypeFindImage:
             a.regions = [ACRectsFromString(s(0)) mutableCopy];
-            a.similarity = [s(1) doubleValue] ?: 0.8;
+            a.similarity = ACSim([s(1) doubleValue], 0.75);
             a.clickTargetOnSuccess = [s(2) integerValue] != 0;
             break;
         case ACActionTypeRecord:
@@ -902,6 +861,105 @@ static NSArray *ACColorsFromString(NSString *s) {
     // 通用：执行次数 + 每次动作等待（点击频率）
     a.repeatCount = MAX(1, (NSInteger)[s(n) integerValue]);
     a.perActionWaitMs = MAX(0, (NSInteger)[s(n + 1) integerValue]);
+}
+
+#pragma mark - 识图 / 识色测试（手机上直接看结果，不用电脑）
+
+- (void)testRecognitionForAction:(ACAction *)a index:(NSInteger)idx
+                           alert:(UIAlertController *)ac specCount:(NSInteger)spec {
+    (void)spec;
+    __weak typeof(self) weak = self;
+    UIWindow *host = _host;
+    [ac dismissViewControllerAnimated:YES completion:^{
+        host.hidden = YES;      // 让开插件面板，截到宿主 App 的真实画面
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            UIImage *shot = [[ACRecognition shared] screenshot];
+            // 模板匹配可能跑几百毫秒，放后台算，别卡住界面
+            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                ACRecognition *r = [ACRecognition shared];
+                NSMutableString *m = [NSMutableString string];
+
+                if (a.type == ACActionTypeFindImage) {
+                    double best = 0;
+                    NSArray<ACHit *> *hits = [r matchImages:a.imageBase64 regions:a.regions
+                                                 similarity:a.similarity image:shot bestScoreOut:&best];
+                    [m appendString:@"🖼 识图测试\n\n"];
+                    [m appendFormat:@"模板：%lu 张\n", (unsigned long)a.imageBase64.count];
+                    NSInteger i = 0;
+                    for (NSString *b64 in a.imageBase64) {
+                        NSData *d = [[NSData alloc] initWithBase64EncodedString:b64
+                                        options:NSDataBase64DecodingIgnoreUnknownCharacters];
+                        UIImage *t = d ? [UIImage imageWithData:d scale:1.0] : nil;
+                        [m appendFormat:@"  #%ld  %.0f×%.0f px\n", (long)++i,
+                         t ? t.size.width : 0, t ? t.size.height : 0];
+                    }
+                    [m appendFormat:@"搜索范围：%@\n", a.regions.count ? @"限定区域" : @"全屏"];
+                    [m appendFormat:@"当前阈值：%.2f\n", a.similarity];
+                    [m appendFormat:@"全屏最佳相似度：%.3f\n", best];
+                    [m appendFormat:@"命中：%lu 处\n", (unsigned long)hits.count];
+                    for (ACHit *h in hits)
+                        [m appendFormat:@"  · (%.0f, %.0f) 相似度 %.3f\n",
+                         h.center.x, h.center.y, h.score];
+                    [m appendString:@"\n"];
+                    if (!a.imageBase64.count) {
+                        [m appendString:@"👉 还没有模板：点「屏幕框选图案做模板」做一张。\n"
+                                        @"框选时带上文字/边框，别只框一块纯色。"];
+                    } else if (hits.count) {
+                        [m appendString:@"✅ 已命中，这个阈值可以直接运行。"];
+                    } else if (best < 0.35) {
+                        [m appendString:@"❌ 当前屏幕上没有相似图案。\n"
+                                        @"先让 App 停在能看到目标图案的页面再测；\n"
+                                        @"或重新框选模板（图案别太小、别只框纯色）。"];
+                    } else {
+                        [m appendFormat:@"⚠️ 找得到但差一点：把②相似度降到 %.2f 再试。\n"
+                                        @"建议阈值比最佳分数低 0.05 左右。",
+                         MAX(0.30, best - 0.05)];
+                    }
+                } else {
+                    NSInteger tol = (NSInteger)((1.0 - a.similarity) * 180);
+                    NSArray<ACHit *> *hits = [r matchColors:a.colorPoints values:a.colorValues
+                                                 tolerance:tol image:shot];
+                    [m appendString:@"🎨 识色测试\n\n"];
+                    [m appendFormat:@"当前阈值：%.2f（容差 %ld）\n", a.similarity, (long)tol];
+                    NSInteger n = MIN(a.colorPoints.count, a.colorValues.count);
+                    for (NSInteger i = 0; i < n; i++) {
+                        CGPoint p = a.colorPoints[i].CGPointValue;
+                        uint32_t want = [a.colorValues[i] unsignedIntValue];
+                        uint32_t got = shot ? [r rgbAtPoint:p image:shot] : 0;
+                        int dr = abs((int)((want >> 16) & 0xFF) - (int)((got >> 16) & 0xFF));
+                        int dg = abs((int)((want >> 8) & 0xFF) - (int)((got >> 8) & 0xFF));
+                        int db = abs((int)(want & 0xFF) - (int)(got & 0xFF));
+                        [m appendFormat:@"  #%ld (%.0f,%.0f)\n    目标 #%06lX / 当前 #%06lX\n    差值 %d,%d,%d %@\n",
+                         (long)i + 1, p.x, p.y, (long)want, (long)got, dr, dg, db,
+                         (dr <= tol && dg <= tol && db <= tol) ? @"✅" : @"❌"];
+                    }
+                    [m appendFormat:@"\n命中：%lu / %ld 个点\n", (unsigned long)hits.count, (long)n];
+                    if (!n) [m appendString:@"👉 还没有取色点：点「屏幕取色」加一个。"];
+                    else if (hits.count == (NSUInteger)n) [m appendString:@"✅ 全部命中，可以运行。"];
+                    else [m appendString:@"⚠️ 颜色对不上：重新「屏幕取色」，或把相似度调低一点。"];
+                }
+
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    host.hidden = NO;
+                    [host makeKeyAndVisible];
+                    [weak showRecognitionResult:m action:a index:idx];
+                });
+            });
+        });
+    }];
+}
+
+- (void)showRecognitionResult:(NSString *)text action:(ACAction *)a index:(NSInteger)idx {
+    UIAlertController *r = [UIAlertController alertControllerWithTitle:@"🧪 识别测试结果"
+        message:text preferredStyle:UIAlertControllerStyleAlert];
+    [r addAction:[UIAlertAction actionWithTitle:@"📋 复制结果" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *x) { [UIPasteboard generalPasteboard].string = text; }]];
+    __weak typeof(self) weak = self;
+    [r addAction:[UIAlertAction actionWithTitle:@"返回编辑" style:UIAlertActionStyleDefault
+        handler:^(UIAlertAction *x) { [weak editActionFull:a index:idx]; }]];
+    [r addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+    [_host.rootViewController presentViewController:r animated:YES completion:nil];
 }
 
 #pragma mark - 识字测试（把当前屏幕 OCR 到的原文列出来）
@@ -982,6 +1040,7 @@ static NSArray *ACColorsFromString(NSString *s) {
     w.clipsToBounds = YES;
     w.rootViewController = [[UIViewController alloc] init];
     w.hidden = NO;
+    w.accessibilityIdentifier = @"LBB5_AC_WINDOW";  // 取点/框选/录制条都不能被截进模板图或 OCR 图
     if (@available(iOS 13.0, *)) {
         for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
             if ([scene isKindOfClass:[UIWindowScene class]]) { w.windowScene = (UIWindowScene *)scene; break; }
