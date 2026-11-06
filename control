@@ -6,4 +6,4 @@ Description: 复刻老贝贝连点器5.0的九类动作、脚本管理、悬浮�
 Maintainer: hany
 Author: hany
 Section: Tweaks
-Depends: firmware (>= 13.0), mobilesubstrate (>= 0.9.5000)
+Depends: firmware (>= 13.0)

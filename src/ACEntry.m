@@ -1,8 +1,19 @@
 //
-//  Tweak.xm —— 注入入口（Logos）
+//  ACEntry.m —— 注入入口（纯 Objective-C / 无 Logos / 无 CydiaSubstrate）
 //
-//  %ctor 在 dylib 被 dyld 载入目标 App 进程时执行，早于 application:didFinishLaunching:
-//  因此"随软件启动自动执行"在这里注册生命周期监听，由 ACAutoStart 等待界面就绪后再开跑。
+//  与旧 Tweak.xm 的等价替换：
+//    %ctor          → __attribute__((constructor))
+//    %hook / %orig  → method_getImplementation + method_setImplementation
+//  产物因此不再链接 CydiaSubstrate.framework，宿主做 dyld 镜像枚举时
+//  少掉最硬的一条越狱/注入指纹（libluna、AdBlock 这类正常 dylib 都没有它）。
+//
+//  编译期开关 AC_NO_SYSTEM_HOOKS：
+//    完全不碰 UIApplication / AVPlayer 的方法，用于 A/B 定位宿主反作弊
+//    究竟是抓「系统方法 hook」还是抓「镜像 / 依赖 / 内容」。
+//
+//  constructor 在 dylib 被 dyld 载入目标 App 进程时执行，早于
+//  application:didFinishLaunching:，所以「随软件启动自动执行」在这里
+//  注册生命周期监听，由 ACAutoStart 等界面就绪后再开跑。
 //
 #import "ACCommon.h"
 #import "ACConfig.h"
@@ -13,22 +24,21 @@
 #import "ACOriginalBridge.h"
 #import "HIDTouch.h"
 #import <AVFoundation/AVFoundation.h>
+#import <objc/runtime.h>
 
 static UIView *g_shieldView = nil;
 
 // —— 分层诊断：注入的 HID 事件有没有走到 UIKit 的 sendEvent: ——
-BOOL gACDiagTouchReached = NO;
-double gACDiagDeadline = 0.0;
-
-// —— 真实用户"三连击屏幕"急停（1.3 秒内 3 次触摸开始）——
-// 只在任务运行中检测；注入中的合成触摸不计入，避免自动点击把自己停掉
-static NSInteger gACStopTapCount = 0;
-static double    gACStopTapLast  = 0.0;
+BOOL   gACDiagTouchReached = NO;
+double gACDiagDeadline     = 0.0;
 
 #pragma mark - 辅助功能：防录屏 / 自动关闭弹窗
 
 static void ACUpdateCaptureShield(void) {
-    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ ACUpdateCaptureShield(); }); return; }
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ ACUpdateCaptureShield(); });
+        return;
+    }
     UIWindow *w = nil;
     if ([[UIApplication sharedApplication] respondsToSelector:@selector(keyWindow)]) {
         w = [UIApplication sharedApplication].keyWindow;
@@ -40,8 +50,10 @@ static void ACUpdateCaptureShield(void) {
         g_shieldView.backgroundColor = [UIColor blackColor];
         g_shieldView.userInteractionEnabled = NO;
         UILabel *l = [[UILabel alloc] initWithFrame:g_shieldView.bounds];
-        l.text = @"已启用防录屏"; l.textAlignment = NSTextAlignmentCenter;
-        l.textColor = [UIColor whiteColor]; l.font = [UIFont systemFontOfSize:16];
+        l.text = @"已启用防录屏";
+        l.textAlignment = NSTextAlignmentCenter;
+        l.textColor = [UIColor whiteColor];
+        l.font = [UIFont systemFontOfSize:16];
         [g_shieldView addSubview:l];
         [w addSubview:g_shieldView];
     } else if (!need && g_shieldView) {
@@ -52,7 +64,10 @@ static void ACUpdateCaptureShield(void) {
 
 static void ACCloseSystemPopup(void) {
     if (![ACConfig shared].autoClosePopup) return;
-    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ ACCloseSystemPopup(); }); return; }
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ ACCloseSystemPopup(); });
+        return;
+    }
     UIWindow *w = nil;
     if ([[UIApplication sharedApplication] respondsToSelector:@selector(keyWindow)]) {
         w = [UIApplication sharedApplication].keyWindow;
@@ -73,19 +88,29 @@ static void ACCloseSystemPopup(void) {
     }
 }
 
-#pragma mark - Hooks
+#ifndef AC_NO_SYSTEM_HOOKS
+#pragma mark - 系统方法挂钩（纯 Objective-C runtime，不经过 Substrate）
 
-%hook UIApplication
+// 原始 IMP，等价于 Logos 的 %orig
+static void (*sOrigSendEvent)(id, SEL, UIEvent *) = NULL;
+static void (*sOrigOpenURL)(id, SEL, NSURL *, NSDictionary *, void (^)(BOOL)) = NULL;
+static void (*sOrigSetRate)(id, SEL, float) = NULL;
 
-// 触摸录制：把宿主 App 的所有触摸事件转发给录制管理器
-- (void)sendEvent:(UIEvent *)event {
+// 真实用户「三连击屏幕」急停（1.3 秒内 3 次触摸开始）
+// 只在任务运行中检测；注入中的合成触摸不计入，避免自动点击把自己停掉
+static NSInteger gACStopTapCount = 0;
+static double    gACStopTapLast  = 0.0;
+
+static void ACSendEventImp(id self, SEL _cmd, UIEvent *event) {
     if ([ACRecorder shared].recording) [[ACRecorder shared] handleEvent:event];
+
     // 诊断窗口内收到任何触摸事件 = 注入事件成功到达 UIKit
-    if (gACDiagDeadline > 0 && [[NSProcessInfo processInfo] systemUptime] < gACDiagDeadline
-        && event.allTouches.count > 0) {
+    if (gACDiagDeadline > 0 &&
+        [[NSProcessInfo processInfo] systemUptime] < gACDiagDeadline &&
+        event.allTouches.count > 0) {
         gACDiagTouchReached = YES;
     }
-    // 用户真实三连击 = 急停（音量键收不到时的可靠兜底）
+
     if ([ACTaskRunner shared].running && ![HIDTouch syntheticTouchInFlight]) {
         for (UITouch *t in event.allTouches) {
             if (t.phase != UITouchPhaseBegan) continue;
@@ -99,12 +124,12 @@ static void ACCloseSystemPopup(void) {
             }
         }
     }
-    %orig;
+    if (sOrigSendEvent) sOrigSendEvent(self, _cmd, event);
 }
 
-// 拦截浏览器跳转（复刻原版「拦截浏览器跳转」）
-- (void)openURL:(NSURL *)url options:(NSDictionary<NSString *, id> *)options
-completionHandler:(void (^)(BOOL success))completion {
+static void ACOpenURLImp(id self, SEL _cmd, NSURL *url,
+                         NSDictionary<NSString *, id> *options,
+                         void (^completion)(BOOL success)) {
     if ([ACConfig shared].blockJump) {
         NSString *scheme = url.scheme.lowercaseString;
         if ([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"] ||
@@ -114,23 +139,43 @@ completionHandler:(void (^)(BOOL success))completion {
             return;
         }
     }
-    %orig;
+    if (sOrigOpenURL) sOrigOpenURL(self, _cmd, url, options, completion);
 }
 
-%end
-
-// 广告加速（复刻原版「广告加速」）
-%hook AVPlayer
-- (void)setRate:(float)rate {
-    if ([ACConfig shared].adSpeed && rate > 0) {
-        %orig(16.0);
-    } else {
-        %orig;
-    }
+static void ACSetRateImp(id self, SEL _cmd, float rate) {
+    float realRate = ([ACConfig shared].adSpeed && rate > 0) ? 16.0f : rate;
+    if (sOrigSetRate) sOrigSetRate(self, _cmd, realRate);
 }
-%end
 
-%ctor {
+static void ACInstallSystemHooks(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        Method m = class_getInstanceMethod([UIApplication class], @selector(sendEvent:));
+        if (m) {
+            sOrigSendEvent = (void (*)(id, SEL, UIEvent *))method_setImplementation(m, (IMP)ACSendEventImp);
+        }
+        m = class_getInstanceMethod([UIApplication class],
+                                    @selector(openURL:options:completionHandler:));
+        if (m) {
+            sOrigOpenURL = (void (*)(id, SEL, NSURL *, NSDictionary *, void (^)(BOOL)))
+                           method_setImplementation(m, (IMP)ACOpenURLImp);
+        }
+        Class av = NSClassFromString(@"AVPlayer");
+        if (av) {
+            Method mr = class_getInstanceMethod(av, @selector(setRate:));
+            if (mr) {
+                sOrigSetRate = (void (*)(id, SEL, float))method_setImplementation(mr, (IMP)ACSetRateImp);
+            }
+        }
+        ACLog(@"系统方法挂钩已安装（纯 runtime）");
+    });
+}
+#endif // AC_NO_SYSTEM_HOOKS
+
+#pragma mark - 入口
+
+__attribute__((constructor))
+static void ACEntryInit(void) {
     @autoreleasepool {
         ACLog(@"dylib 载入，Bundle = %@", [[NSBundle mainBundle] bundleIdentifier]);
 
@@ -148,6 +193,14 @@ completionHandler:(void (^)(BOOL success))completion {
 
         // 悬浮面板（内部异步等待主窗口）
         [[ACFloatingPanel shared] show];
+
+#ifndef AC_NO_SYSTEM_HOOKS
+        // 错开 dyld / +load 阶段的镜像扫描，等 runloop 起来后再挂钩系统方法
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            ACInstallSystemHooks();
+        });
+#endif
 
         // 防录屏（公开 API，被录屏/投屏时遮挡内容）
         [[NSNotificationCenter defaultCenter] addObserverForName:UIScreenCapturedDidChangeNotification

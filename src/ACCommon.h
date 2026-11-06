@@ -77,9 +77,10 @@ static NSString * const kACNotifyAutoStartState  = @"LBB5_随启动自动执行�
 static NSString * const kACNotifyEditorRecordDone = @"LBB5_动作编辑器录制完成通知";
 static NSString * const kACNotifySettingsChanged = @"LBB5_设置变更通知";
 
-// ---------- 分层诊断（定义在 Tweak.xm / HIDTouch.m）----------
+// ---------- 分层诊断（定义在 ACEntry.m / HIDTouch.m）----------
 // 测试按钮置一个 2.5 秒的观察窗口；sendEvent hook 在窗口内收到触摸 = 事件到达 UIKit
-extern BOOL   gACDiagTouchReached;   // 定义于 Tweak.xm
+// 注：AC_NO_SYSTEM_HOOKS 变体不安装该 hook，诊断恒为 ✗
+extern BOOL   gACDiagTouchReached;   // 定义于 ACEntry.m
 extern double gACDiagDeadline;
 
 // 原版引擎诊断 dump（定义于 ACOriginalBridge.m）

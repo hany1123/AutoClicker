@@ -1,6 +1,9 @@
-# 在 GitHub Actions 的 macOS runner 上编译出 .deb（自带 Xcode / iOS SDK）
-# 用法：把整个 LBB5AutoClicker 目录推到仓库根目录 → push 后到 Actions 下载 artifacts
-name: 编译连点器 deb
+# 在 GitHub Actions 的 macOS runner 上编译裸 dylib（巨魔注入用）+ deb
+# 本次重点：彻底去掉 CydiaSubstrate 依赖，并一次产出三档 A/B 测试包
+#   AC-Probe    空探针（纯系统库，无 hook / 无 UI）
+#   AC-NoHooks  完整功能但不挂钩 UIApplication / AVPlayer
+#   AC-Full     完整功能 + 纯 runtime 挂钩（正式版）
+name: 编译连点器（去 Substrate + A/B 变体）
 
 on:
   push:
@@ -14,39 +17,129 @@ jobs:
       - name: 拉取源码
         uses: actions/checkout@v4
 
-      - name: 安装 Theos 与 ldid
+      - name: 安装 Theos / ldid / dpkg
         run: |
-          brew install ldid
+          brew install ldid dpkg || true
           git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
           echo "$HOME/theos/bin" >> "$GITHUB_PATH"
-          # 部分 Theos 版本需要补 libsubstrate，缺失时尝试补齐（失败不阻断，编译日志会提示）
-          mkdir -p "$HOME/theos/lib"
+          mkdir -p "$HOME/theos/lib" out/deb
+          # Theos 的 tweak.mk 仍可能链接 substrate，补齐 stub 让链接通过，
+          # 编译完成后由 strip_substrate.py 把这条依赖改成无害系统库
           if [ ! -f "$HOME/theos/lib/libsubstrate.dylib" ]; then
             curl -sSL -o "$HOME/theos/lib/libsubstrate.dylib" \
               https://github.com/theos/libsubstrate/releases/latest/download/libsubstrate.dylib || true
           fi
+          echo "--- Theos substrate 链接规则（诊断） ---"
+          grep -rn -i "substrate" "$HOME/theos/makefiles/instance/tweak.mk" \
+            "$HOME/theos/makefiles/common.mk" 2>/dev/null | head -20 || true
 
       - name: 选择 Xcode
         run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer || true
 
-      - name: 编译
+      - name: 编译两个功能变体
         run: |
+          set -e
           export THEOS="$HOME/theos"
+          # C1：完全不挂钩系统方法（AC_NO_SYSTEM_HOOKS）
+          make clean
+          AC_VARIANT=nohooks make package FINALPACKAGE=1
+          cp .theos/obj/LBB5AutoClicker.dylib out/AC_NoHooks_raw.dylib
+          # C2：完整功能版
           make clean
           make package FINALPACKAGE=1
+          cp .theos/obj/LBB5AutoClicker.dylib out/AC_Full_raw.dylib
+          cp packages/*.deb out/deb/ 2>/dev/null || true
 
-      - name: 上传 .deb
+      - name: 编译空探针（纯系统库，无 hook / 无 UI）
+        run: |
+          set -e
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun --sdk iphoneos clang -arch arm64 -isysroot "$SDK" \
+            -mios-version-min=13.0 -dynamiclib -fobjc-arc -O2 \
+            -install_name "@rpath/ACProbe.dylib" \
+            -o out/ACProbe_raw.dylib probe/ACProbe.m -framework Foundation
+          ls -l out/ACProbe_raw.dylib
+
+      - name: 去掉 Substrate 依赖并校验
+        run: |
+          set -e
+          echo "================ 依赖清理 ================"
+          python3 tools/strip_substrate.py out/AC_Full_raw.dylib    -o out/LBB5AutoClicker.dylib
+          python3 tools/strip_substrate.py out/AC_NoHooks_raw.dylib -o out/AC_NoHooks.dylib
+          python3 tools/strip_substrate.py out/ACProbe_raw.dylib    -o out/ACProbe.dylib
+          echo "================ 重签 ================"
+          for f in out/LBB5AutoClicker.dylib out/AC_NoHooks.dylib out/ACProbe.dylib; do
+            ldid -S "$f"
+          done
+          echo "================ 依赖复核 ================"
+          for f in out/LBB5AutoClicker.dylib out/AC_NoHooks.dylib out/ACProbe.dylib; do
+            python3 tools/strip_substrate.py "$f" --report
+          done
+          echo "================ 指纹字符串扫描 ================"
+          for f in out/LBB5AutoClicker.dylib out/AC_NoHooks.dylib out/ACProbe.dylib; do
+            echo "== $f =="
+            strings "$f" | grep -iE 'substrate|mshook|_logos_|trollstore|trollfools|frida|cycript|libhooker|ellekit' \
+              && echo "  ↑ 有命中，需检查" || echo "  (无命中)"
+          done
+          echo "================ Mach-O 头 ================"
+          python3 - <<'PY'
+          import glob, os, struct
+          for p in sorted(glob.glob('out/*.dylib')):
+              if p.endswith('_raw.dylib'):
+                  continue
+              with open(p, 'rb') as f:
+                  d = f.read(8)
+              print(p, 'magic=', d[:4].hex(),
+                    'cputype=', hex(struct.unpack('<I', d[4:8])[0]),
+                    'size=', os.path.getsize(p))
+          PY
+
+      - name: 同步 deb 内的 dylib
+        run: |
+          # deb 是次要交付，解包失败也不能阻断三个裸 dylib
+          set +e
+          if command -v dpkg-deb >/dev/null 2>&1 && ls out/deb/*.deb >/dev/null 2>&1; then
+            for deb in out/deb/*.deb; do
+              rm -rf /tmp/acdeb
+              dpkg-deb -R "$deb" /tmp/acdeb
+              found=$(find /tmp/acdeb -name 'LBB5AutoClicker.dylib' | head -1)
+              if [ -n "$found" ]; then
+                cp out/LBB5AutoClicker.dylib "$found"
+                ldid -S "$found"
+              fi
+              rm -f "$deb"
+              dpkg-deb -b /tmp/acdeb "$deb"
+            done
+            echo "deb 已同步为去 Substrate 版本"
+          else
+            echo "跳过 deb 后处理（巨魔注入请直接用裸 dylib）"
+          fi
+
+      - name: 上传 A / 完整版（去 Substrate）
         uses: actions/upload-artifact@v4
         with:
-          name: LBB5AutoClicker-deb
-          path: packages/*.deb
-          if-no-files-found: warn
+          name: AC-Full
+          path: out/LBB5AutoClicker.dylib
+          if-no-files-found: error
 
-      # 巨魔（TrollStore/TrollFools）注入用的是裸 dylib，不需要 deb
-      - name: 上传裸 dylib（巨魔注入用）
+      - name: 上传 B / 无系统 hook 版
         uses: actions/upload-artifact@v4
         with:
-          name: LBB5AutoClicker-dylib
-          path: .theos/obj/LBB5AutoClicker.dylib
+          name: AC-NoHooks
+          path: out/AC_NoHooks.dylib
+          if-no-files-found: error
+
+      - name: 上传 C / 空探针
+        uses: actions/upload-artifact@v4
+        with:
+          name: AC-Probe
+          path: out/ACProbe.dylib
+          if-no-files-found: error
+
+      - name: 上传 deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: AC-deb
+          path: out/deb/*.deb
           if-no-files-found: warn
