@@ -312,7 +312,7 @@ static void ACSetIfPossible(id obj, NSString *key, id value) {
 
 + (NSString *)diagnosticText {
     if (!gACOriginalDiag.length) {
-        return @"（暂无诊断数据）\n\n步骤：1. 确认原版连点器也已注入；\n2. 打开原版的悬浮面板；\n3. 在原版里配置动作并手动执行一次；\n4. 回到这里查看。";
+        return @"（暂无诊断数据）\n\n可先运行一次任务再回来查看；这里会记录触摸到达、窗口命中与执行状态。";
     }
     return [gACOriginalDiag copy];
 }

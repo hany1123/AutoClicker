@@ -71,6 +71,7 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
     BOOL       _edgeCollapsed;     // 悬浮球已收成贴边白色长条
     NSInteger  _edgeSide;          // -1 左边缘 / +1 右边缘
     CGFloat    _edgeY;             // 长条吸附时的纵坐标
+    NSInteger  _edgeCollapseToken; // 延迟收起的令牌：期间再碰球就作废本次收起
 }
 @property (nonatomic, strong) NSTimer *trailCleanupTimer;
 
@@ -78,6 +79,8 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
 - (void)collapseBallToLeft:(BOOL)left atY:(CGFloat)y animated:(BOOL)animated;
 - (void)expandBallAnimated:(BOOL)animated;
 - (void)positionMenuAtX:(CGFloat)x y:(CGFloat)y;
+- (void)scheduleEdgeCollapse:(BOOL)left atY:(CGFloat)y;
+- (void)cancelEdgeCollapse;
 @end
 
 @implementation ACFloatingPanel
@@ -282,12 +285,32 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         self->_ball.bounds = CGRectMake(0, 0, 10, 76);
         self->_ball.center = CGPointMake(cx, self->_edgeY);
     };
-    if (animated) [UIView animateWithDuration:0.25 animations:apply]; else apply();
+    if (animated) [UIView animateWithDuration:0.45 animations:apply]; else apply();
     [self applyBallLook];
 }
 
+// 松手后先保持圆球可见 N 秒（默认 3 秒，可自定义），再自动收成白色长条。
+// 期间点球/再拖动/展开都会作废这次收起，避免"还没点就消失"。
+- (void)scheduleEdgeCollapse:(BOOL)left atY:(CGFloat)y {
+    [self cancelEdgeCollapse];
+    double delay = [ACConfig shared].floatEdgeDelaySec;
+    if (delay <= 0.05) { [self collapseBallToLeft:left atY:y animated:YES]; return; }
+    NSInteger token = _edgeCollapseToken;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (self->_edgeCollapseToken != token) return;      // 期间又操作过球
+        if (self->_edgeCollapsed || self->_menuShown) return;
+        if (![ACConfig shared].floatEdge) return;
+        if ([ACTaskRunner shared].running) return;          // 执行中保持圆球，方便一键急停
+        [self collapseBallToLeft:left atY:y animated:YES];
+    });
+}
+
+- (void)cancelEdgeCollapse { _edgeCollapseToken++; }
+
 // 点长条 / 开始拖动 → 展开回 48×48 的圆球
 - (void)expandBallAnimated:(BOOL)animated {
+    [self cancelEdgeCollapse];
     if (!_edgeCollapsed) return;
     _edgeCollapsed = NO;
     CGRect b = [UIScreen mainScreen].bounds;
@@ -296,7 +319,7 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         self->_ball.bounds = CGRectMake(0, 0, 48, 48);
         self->_ball.center = CGPointMake(x, self->_edgeY);
     };
-    if (animated) [UIView animateWithDuration:0.25 animations:apply]; else apply();
+    if (animated) [UIView animateWithDuration:0.30 animations:apply]; else apply();
     [self applyBallLook];
     [self positionMenuAtX:x y:_edgeY];
 }
@@ -314,7 +337,8 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
 - (void)applyStyle {
     ACConfig *c = [ACConfig shared];
     dispatch_async(dispatch_get_main_queue(), ^{
-        // 关掉「贴边收纳」时把已经收起来的长条立刻展开
+        // 关掉「贴边收纳」时取消待收起，并把已经收起来的长条立刻展开
+        if (!c.floatEdge) [self cancelEdgeCollapse];
         if (self->_edgeCollapsed && !c.floatEdge) [self expandBallAnimated:NO];
         self->_trailLayer.hidden = !c.touchTrail;
         [self applyBallLook];
@@ -348,8 +372,17 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         b.titleLabel.font = [UIFont systemFontOfSize:14];
         b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
         b.titleEdgeInsets = UIEdgeInsetsMake(0, 8, 0, 0);
-        b.backgroundColor = [UIColor whiteColor];
-        b.layer.cornerRadius = 8;
+        b.layer.cornerRadius = 9;
+        if (i == 0) {   // 主操作（开始/停止）用蓝色渐变突出
+            [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+            b.backgroundColor = ACBlue;
+            ACApplyBlueGradient(b);
+        } else {
+            [b setTitleColor:ACInk forState:UIControlStateNormal];
+            b.backgroundColor = ACCard;
+            b.layer.borderWidth = 0.5;
+            b.layer.borderColor = ACHair.CGColor;
+        }
         b.tag = 100 + i;
         [b addTarget:self action:@selector(menuAction:) forControlEvents:UIControlEventTouchUpInside];
         [_menu addSubview:b];
@@ -362,6 +395,7 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
 }
 
 - (void)ballTapped:(UIButton *)b {
+    [self cancelEdgeCollapse];   // 用户点了球，取消待收起
     // 录制中：点悬浮球 = 停止录制，事件写回动作编辑器
     if ([ACRecorder shared].recording) {
         [[ACRecorder shared] stopRecording];
@@ -511,8 +545,8 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         [UIView animateWithDuration:0.25 animations:^{
             self->_ball.center = CGPointMake(x, y);
         } completion:^(BOOL finished) {
-            // 开启「贴边收纳」时收成白色长条吸附隐藏；关掉就保持普通圆球贴边
-            if ([ACConfig shared].floatEdge) [self collapseBallToLeft:left atY:y animated:YES];
+            // 先保持圆球可见 N 秒（默认 3 秒，设置页可改），再自动收成白色长条
+            if ([ACConfig shared].floatEdge) [self scheduleEdgeCollapse:left atY:y];
         }];
         [self positionMenuAtX:x y:y];
     }

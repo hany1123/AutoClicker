@@ -23,6 +23,9 @@
 - (UIColor *)colorAtPoint:(CGPoint)point image:(UIImage *)image;
 - (uint32_t)rgbAtPoint:(CGPoint)point image:(UIImage *)image;
 
+// 手机端框选后，把屏幕截图里的这块区域裁成 PNG 并转 base64，直接当识图模板用
+- (NSString *)templateBase64ForRect:(CGRect)rect image:(UIImage *)image;
+
 // 识色：所有颜色点与目标值在容差内命中才算成功
 - (NSArray<ACHit *> *)matchColors:(NSArray<NSValue *> *)points
                            values:(NSArray<NSNumber *> *)values

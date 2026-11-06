@@ -10,6 +10,7 @@
 #import "ACRecorder.h"
 #import "ACFloatingPanel.h"
 #import "ACRecognition.h"
+#import <math.h>
 
 #define EDText  [UIColor colorWithWhite:0.15 alpha:1]
 #define EDMuted [UIColor colorWithWhite:0.45 alpha:1]
@@ -48,6 +49,9 @@ static NSString *ACShortLabel(NSString *label) {
     UILabel   *_titleLabel;
     UIWindow  *_pickWindow;
     void (^_pickCallback)(CGPoint p);
+    void (^_pickRectCallback)(CGRect r);   // 手机端框选识图模板
+    CGPoint   _rectStart;
+    UIView   *_rectBox;
     UIWindow  *_recordWindow;
     ACAction  *_recordingAction;
 }
@@ -57,6 +61,9 @@ static NSString *ACShortLabel(NSString *label) {
                    alert:(UIAlertController *)ac specCount:(NSInteger)spec;
 - (void)showOCRResult:(NSArray<ACHit *> *)hits lines:(NSArray<NSString *> *)lines
                 error:(NSString *)err action:(ACAction *)a index:(NSInteger)idx;
+- (void)pickRect:(void (^)(CGRect r))cb;
+- (void)captureColorAt:(CGPoint)p forAction:(ACAction *)a index:(NSInteger)idx;
+- (void)captureTemplateInRect:(CGRect)r forAction:(ACAction *)a index:(NSInteger)idx;
 @end
 
 @implementation ACActionEditor
@@ -91,22 +98,27 @@ static NSString *ACShortLabel(NSString *label) {
     [window addSubview:_mask];
 
     _panel = [[UIView alloc] initWithFrame:CGRectMake((b.size.width - w)/2, (b.size.height - h)/2, w, h)];
-    _panel.backgroundColor = [UIColor colorWithWhite:0.97 alpha:1.0];
-    _panel.layer.cornerRadius = 16;
+    _panel.backgroundColor = ACBG;
+    _panel.layer.cornerRadius = 18;
     _panel.clipsToBounds = YES;
     [_mask addSubview:_panel];
 
-    _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(14, 8, w - 120, 34)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 46)];
+    header.backgroundColor = ACBlue;
+    ACApplyBlueGradient(header);
+    [_panel addSubview:header];
+    _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, w - 86, 46)];
     _titleLabel.font = [UIFont boldSystemFontOfSize:15];
-    _titleLabel.textColor = EDText;
-    [_panel addSubview:_titleLabel];
+    _titleLabel.textColor = [UIColor whiteColor];
+    [header addSubview:_titleLabel];
 
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
     close.frame = CGRectMake(w - 62, 6, 50, 34);
     [close setTitle:@"完成" forState:UIControlStateNormal];
-    [close setTitleColor:[UIColor colorWithRed:0.10 green:0.35 blue:0.75 alpha:1] forState:UIControlStateNormal];
+    [close setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont systemFontOfSize:14];
     [close addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
-    [_panel addSubview:close];
+    [header addSubview:close];
 
     _table = [[UITableView alloc] initWithFrame:CGRectMake(0, 46, w, h - 46 - 48)
                                           style:UITableViewStylePlain];
@@ -120,8 +132,13 @@ static NSString *ACShortLabel(NSString *label) {
     add.frame = CGRectMake(12, h - 44, w - 24, 36);
     [add setTitle:@"＋  添加动作" forState:UIControlStateNormal];
     [add setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    add.backgroundColor = [UIColor colorWithRed:0.10 green:0.42 blue:0.85 alpha:1];
-    add.layer.cornerRadius = 9;
+    add.backgroundColor = ACBlue;
+    add.layer.cornerRadius = 10;
+    ACApplyBlueGradient(add);
+    add.layer.shadowColor = [UIColor blackColor].CGColor;
+    add.layer.shadowOpacity = 0.18;
+    add.layer.shadowRadius = 6;
+    add.layer.shadowOffset = CGSizeMake(0, 2);
     [add addTarget:self action:@selector(addAction) forControlEvents:UIControlEventTouchUpInside];
     [_panel addSubview:add];
 
@@ -303,6 +320,106 @@ static NSString *ACShortLabel(NSString *label) {
     w.hidden = YES;
     _host.hidden = NO;    // 恢复悬浮窗
     if (cb) cb(p);
+}
+
+// 手机端框选一块屏幕区域（用于直接截模板图，不用再从电脑传 base64）
+- (void)pickRect:(void (^)(CGRect r))cb {
+    if (_pickWindow) return;
+    _host.hidden = YES;
+    CGRect b = [UIScreen mainScreen].bounds;
+    UIWindow *w = [[UIWindow alloc] initWithFrame:b];
+    w.windowLevel = (_host ? _host.windowLevel : UIWindowLevelAlert) + 10;
+    w.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.25];
+    w.rootViewController = [[UIViewController alloc] init];
+    w.hidden = NO;
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) { w.windowScene = (UIWindowScene *)scene; break; }
+        }
+    }
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(24, 70, b.size.width - 48, 44)];
+    tip.text = @"✋ 按住拖动，框选要识别的图案\n松手后自动截取成模板图";
+    tip.numberOfLines = 2;
+    tip.textAlignment = NSTextAlignmentCenter;
+    tip.textColor = [UIColor whiteColor];
+    tip.font = [UIFont boldSystemFontOfSize:13];
+    tip.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.6];
+    tip.layer.cornerRadius = 10;
+    tip.clipsToBounds = YES;
+    tip.userInteractionEnabled = NO;
+    [w addSubview:tip];
+
+    _rectBox = [[UIView alloc] initWithFrame:CGRectZero];
+    _rectBox.backgroundColor = [[UIColor colorWithRed:0.10 green:0.42 blue:0.85 alpha:1]
+                                colorWithAlphaComponent:0.25];
+    _rectBox.layer.borderColor = [UIColor whiteColor].CGColor;
+    _rectBox.layer.borderWidth = 2;
+    _rectBox.layer.cornerRadius = 6;
+    _rectBox.userInteractionEnabled = NO;
+    [w addSubview:_rectBox];
+
+    [w.rootViewController.view addGestureRecognizer:
+        [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pickerPanned:)]];
+    _pickWindow = w;
+    _pickRectCallback = cb;
+    _rectStart = CGPointZero;
+}
+
+- (void)pickerPanned:(UIPanGestureRecognizer *)g {
+    CGPoint p = [g locationInView:_pickWindow.rootViewController.view];
+    if (g.state == UIGestureRecognizerStateBegan) { _rectStart = p; return; }
+    CGRect r = CGRectMake(MIN(_rectStart.x, p.x), MIN(_rectStart.y, p.y),
+                          fabs(p.x - _rectStart.x), fabs(p.y - _rectStart.y));
+    if (g.state == UIGestureRecognizerStateChanged) { _rectBox.frame = r; return; }
+    if (g.state != UIGestureRecognizerStateEnded && g.state != UIGestureRecognizerStateCancelled) return;
+
+    UIWindow *w = _pickWindow;
+    _pickWindow = nil;
+    void (^cb)(CGRect) = _pickRectCallback;
+    _pickRectCallback = nil;
+    w.hidden = YES;
+    _rectBox = nil;
+    _host.hidden = NO;
+    if (g.state == UIGestureRecognizerStateEnded && r.size.width >= 12 && r.size.height >= 12 && cb) {
+        cb(r);
+    } else {
+        [[ACFloatingPanel shared] flashToast:@"框选区域太小，请重新拖一次"];
+    }
+}
+
+// 屏幕取色：点一下就把该点坐标 + 真实 RGB 一起写进识色动作
+- (void)captureColorAt:(CGPoint)p forAction:(ACAction *)a index:(NSInteger)idx {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        ACRecognition *r = [ACRecognition shared];
+        UIImage *shot = [r screenshot];
+        uint32_t rgb = shot ? [r rgbAtPoint:p image:shot] : 0;
+        [a.colorPoints addObject:[NSValue valueWithCGPoint:p]];
+        [a.colorValues addObject:@(rgb)];
+        [[ACConfig shared] saveCurrentIfNeeded];
+        [[ACFloatingPanel shared] flashToast:
+            [NSString stringWithFormat:@"🎨 已取色 #%06lX @(%.0f, %.0f)", (long)rgb, p.x, p.y]];
+        [self editActionFull:a index:idx];
+    });
+}
+
+// 屏幕框选 → 裁图 → base64 模板 + 同时把该区域设为搜索范围
+- (void)captureTemplateInRect:(CGRect)r forAction:(ACAction *)a index:(NSInteger)idx {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        ACRecognition *rec = [ACRecognition shared];
+        UIImage *shot = [rec screenshot];
+        NSString *b64 = [rec templateBase64ForRect:r image:shot];
+        if (b64.length) {
+            // 只存模板图，不自动限制搜索区域：图案位置变了也能全屏找到
+            [a.imageBase64 addObject:b64];
+            [[ACConfig shared] saveCurrentIfNeeded];
+            [[ACFloatingPanel shared] flashToast:@"🖼 模板图已保存，运行时全屏查找"];
+        } else {
+            [[ACFloatingPanel shared] flashToast:@"截屏失败，请重新框选一次"];
+        }
+        [self editActionFull:a index:idx];
+    });
 }
 
 #pragma mark - 各类型编辑
@@ -647,7 +764,13 @@ static NSArray *ACColorsFromString(NSString *s) {
                     }]];
             }
             if (a.type == ACActionTypeFindColor) {
-                [ac addAction:[UIAlertAction actionWithTitle:@"📍 屏幕选取识色坐标" style:UIAlertActionStyleDefault
+                [ac addAction:[UIAlertAction actionWithTitle:@"🎨 屏幕取色（自动填坐标+颜色）" style:UIAlertActionStyleDefault
+                    handler:^(UIAlertAction *t) {
+                        [ac dismissViewControllerAnimated:YES completion:^{
+                            [weak pickPoint:^(CGPoint p) { [weak captureColorAt:p forAction:a index:idx]; }];
+                        }];
+                    }]];
+                [ac addAction:[UIAlertAction actionWithTitle:@"📍 只加坐标（颜色手填）" style:UIAlertActionStyleDefault
                     handler:^(UIAlertAction *t) {
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak pickPoint:^(CGPoint p) {
@@ -661,6 +784,12 @@ static NSArray *ACColorsFromString(NSString *s) {
                     }]];
             }
             if (a.type == ACActionTypeFindImage) {
+                [ac addAction:[UIAlertAction actionWithTitle:@"🖼 屏幕框选图案做模板（推荐）" style:UIAlertActionStyleDefault
+                    handler:^(UIAlertAction *t) {
+                        [ac dismissViewControllerAnimated:YES completion:^{
+                            [weak pickRect:^(CGRect r) { [weak captureTemplateInRect:r forAction:a index:idx]; }];
+                        }];
+                    }]];
                 [ac addAction:[UIAlertAction actionWithTitle:@"📍 屏幕选区域中心(默认100×100)" style:UIAlertActionStyleDefault
                     handler:^(UIAlertAction *t) {
                         [ac dismissViewControllerAnimated:YES completion:^{
@@ -672,7 +801,7 @@ static NSArray *ACColorsFromString(NSString *s) {
                             }];
                         }];
                     }]];
-                [ac addAction:[UIAlertAction actionWithTitle:@"🖼 从剪贴板导入模板图(base64)" style:UIAlertActionStyleDefault
+                [ac addAction:[UIAlertAction actionWithTitle:@"📋 从剪贴板导入(base64，备用)" style:UIAlertActionStyleDefault
                     handler:^(UIAlertAction *t) {
                         NSString *s = [UIPasteboard generalPasteboard].string ?: @"";
                         if (s.length > 20) {

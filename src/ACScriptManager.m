@@ -47,22 +47,27 @@
         [window addSubview:_mask];
 
         _panel = [[UIView alloc] initWithFrame:CGRectMake((b.size.width - w)/2, (b.size.height - h)/2, w, h)];
-        _panel.backgroundColor = [UIColor colorWithWhite:0.97 alpha:1.0];
-        _panel.layer.cornerRadius = 16;
+        _panel.backgroundColor = ACBG;
+        _panel.layer.cornerRadius = 18;
         _panel.clipsToBounds = YES;
         [_mask addSubview:_panel];
 
-        _title = [[UILabel alloc] initWithFrame:CGRectMake(14, 8, w - 110, 34)];
-        _title.font = [UIFont boldSystemFontOfSize:15];
-        _title.textColor = SMText;
-        [_panel addSubview:_title];
+        UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 42)];
+        header.backgroundColor = ACBlue;
+        ACApplyBlueGradient(header);
+        [_panel addSubview:header];
+        _title = [[UILabel alloc] initWithFrame:CGRectMake(14, 4, w - 90, 34)];
+        _title.font = [UIFont boldSystemFontOfSize:14];
+        _title.textColor = [UIColor whiteColor];
+        [header addSubview:_title];
 
         UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
-        close.frame = CGRectMake(w - 66, 6, 54, 34);
+        close.frame = CGRectMake(w - 66, 4, 54, 34);
         [close setTitle:@"完成" forState:UIControlStateNormal];
-        [close setTitleColor:[UIColor colorWithRed:0.10 green:0.35 blue:0.75 alpha:1] forState:UIControlStateNormal];
+        [close setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        close.titleLabel.font = [UIFont systemFontOfSize:14];
         [close addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
-        [_panel addSubview:close];
+        [header addSubview:close];
 
         // 顶部工具栏：另存 / 导入 / 复制当前
         NSArray *titles = @[@"＋ 另存当前", @"📋 粘贴导入", @"📤 复制当前"];
@@ -73,8 +78,13 @@
             [btn setTitle:titles[i] forState:UIControlStateNormal];
             btn.titleLabel.font = [UIFont systemFontOfSize:12];
             [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-            btn.backgroundColor = [UIColor colorWithRed:0.10 green:0.42 blue:0.85 alpha:1];
-            btn.layer.cornerRadius = 8;
+            btn.backgroundColor = ACBlue;
+            btn.layer.cornerRadius = 9;
+            ACApplyBlueGradient(btn);
+            btn.layer.shadowColor = [UIColor blackColor].CGColor;
+            btn.layer.shadowOpacity = 0.14;
+            btn.layer.shadowRadius = 4;
+            btn.layer.shadowOffset = CGSizeMake(0, 2);
             btn.tag = 300 + i;
             [btn addTarget:self action:@selector(toolbar:) forControlEvents:UIControlEventTouchUpInside];
             [_panel addSubview:btn];
@@ -89,8 +99,8 @@
         UILabel *swipeTip = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, w, 26)];
         swipeTip.text = @"  👉 左滑：加载/默认/自启/改名/删除 · 右滑：快速加载 · 点条目：全部操作";
         swipeTip.font = [UIFont systemFontOfSize:10];
-        swipeTip.textColor = SMMuted;
-        swipeTip.backgroundColor = [UIColor colorWithWhite:0.96 alpha:1];
+        swipeTip.textColor = ACBlueDeep;
+        swipeTip.backgroundColor = ACBlueSoft;
         _table.tableHeaderView = swipeTip;
         [_panel addSubview:_table];
     }
@@ -148,9 +158,21 @@
             isDef ? @"  【默认】" : @""];
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     }
-    c.textLabel.textColor = SMText;
+    // 左侧色条：⭐默认=金 / 🚀自启=绿 / 普通=浅蓝
+    [[c viewWithTag:77] removeFromSuperview];
+    if (_names.count) {
+        NSString *n = _names[ip.row];
+        BOOL isDef  = [n isEqualToString:[ACConfig shared].defaultScriptName];
+        BOOL isAuto = [n isEqualToString:[ACConfig shared].autoStartScriptName];
+        UIView *stripe = [[UIView alloc] initWithFrame:CGRectMake(0, 8, 3, 28)];
+        stripe.tag = 77;
+        stripe.backgroundColor = isDef ? ACGold : (isAuto ? ACGreen : ACBlueSoft);
+        stripe.layer.cornerRadius = 1.5;
+        [c addSubview:stripe];
+    }
+    c.textLabel.textColor = ACInk;
     c.textLabel.font = [UIFont systemFontOfSize:14];
-    c.detailTextLabel.textColor = SMMuted;
+    c.detailTextLabel.textColor = ACMuted;
     c.detailTextLabel.font = [UIFont systemFontOfSize:11];
     c.backgroundColor = [UIColor whiteColor];
     return c;

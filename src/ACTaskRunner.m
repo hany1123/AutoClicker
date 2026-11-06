@@ -83,7 +83,7 @@
                                              overallTimes:repeat
                                                     error:&bridgeErr];
         if (rc == 0) {
-            self.hintText = @"已交由原版引擎执行（点悬浮球或按音量键停止）";
+            self.hintText = @"已交由兼容引擎执行（点悬浮球或按音量键停止）";
             ACLog(@"原版执行器已启动（本插件动作 %lu 个，整体 %ld 次）",
                   (unsigned long)executable.count, (long)repeat);
             [self monitorBridgeEngine];

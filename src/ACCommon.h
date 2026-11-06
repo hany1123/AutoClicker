@@ -17,6 +17,7 @@
 
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 
 #ifndef ACCommon_h
 #define ACCommon_h
@@ -67,6 +68,7 @@ static NSString * const kACKeyDefaultOnLaunch    = @"LBB5_启动载入默认配�
 static NSString * const kACKeyActionRetryCount   = @"LBB5_动作失败重试次数";    // 识别类动作未命中时自动重试几次
 static NSString * const kACKeyActionRetryMs      = @"LBB5_动作重试间隔毫秒";    // 每次重试之间等待
 static NSString * const kACKeyActionSkipOnFail   = @"LBB5_动作失败后继续";      // YES=跳过该动作继续脚本；NO=停止脚本
+static NSString * const kACKeyFloatEdgeDelay     = @"LBB5_贴边隐藏延迟秒";      // 松手后保持圆球可见几秒再收成长条，默认 3 秒
 
 // ---------- 通知 ----------
 static NSString * const kACNotifyRunnerState     = @"LBB5_整体任务执行状态变更通知";
@@ -172,6 +174,31 @@ static inline CGRect  ACRectFrom(id obj) {
                           ACNum(d, @"w", @"width", 0), ACNum(d, @"h", @"height", 0));
     }
     return CGRectZero;
+}
+
+// ---------- 统一视觉样式：浅色底 + 圆角卡片 + 深蓝主色 ----------
+#define ACBlue      [UIColor colorWithRed:0.10 green:0.38 blue:0.82 alpha:1.0]
+#define ACBlueDeep  [UIColor colorWithRed:0.07 green:0.26 blue:0.60 alpha:1.0]
+#define ACBlueSoft  [UIColor colorWithRed:0.90 green:0.95 blue:1.00 alpha:1.0]
+#define ACGold      [UIColor colorWithRed:0.95 green:0.62 blue:0.08 alpha:1.0]
+#define ACGreen     [UIColor colorWithRed:0.16 green:0.66 blue:0.38 alpha:1.0]
+#define ACInk       [UIColor colorWithWhite:0.13 alpha:1.0]
+#define ACMuted     [UIColor colorWithWhite:0.48 alpha:1.0]
+#define ACCard      [UIColor whiteColor]
+#define ACBG        [UIColor colorWithRed:0.945 green:0.960 blue:0.980 alpha:1.0]
+#define ACHair      [UIColor colorWithWhite:0.88 alpha:1.0]
+#define ACRadius    12.0
+
+// 标题栏 / 主按钮：从左到右的蓝色渐变
+static inline void ACApplyBlueGradient(UIView *v) {
+    UIColor *c1 = ACBlue, *c2 = ACBlueDeep;
+    CAGradientLayer *g = [CAGradientLayer layer];
+    g.frame = v.bounds;
+    g.colors = @[(id)c1.CGColor, (id)c2.CGColor];
+    g.startPoint = CGPointMake(0.0, 0.5);
+    g.endPoint   = CGPointMake(1.0, 0.5);
+    g.cornerRadius = v.layer.cornerRadius;
+    [v.layer insertSublayer:g atIndex:0];
 }
 
 #endif /* ACCommon_h */

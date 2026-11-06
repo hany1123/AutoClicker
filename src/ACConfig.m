@@ -108,6 +108,8 @@ static NSString * const kACScriptFolder      = @"连点器5.0配置/脚本";
     _actionRetryIntervalMs    = [self intFor:kACKeyActionRetryMs def:500];
     if (_actionRetryIntervalMs < 50) _actionRetryIntervalMs = 500;
     _skipFailedAction         = [self boolFor:kACKeyActionSkipOnFail def:YES];
+    _floatEdgeDelaySec        = [self doubleFor:kACKeyFloatEdgeDelay def:3.0];
+    if (_floatEdgeDelaySec < 0 || _floatEdgeDelaySec > 60) _floatEdgeDelaySec = 3.0;
 
     [self restoreCurrentIfNeeded];
     [self installBuiltinDemoScriptIfNeeded];
@@ -153,6 +155,7 @@ AC_INT_PROP(_roundIntervalMs, RoundIntervalMs, kACKeyRoundInterval)
 AC_INT_PROP(_actionRetryCount,      ActionRetryCount,      kACKeyActionRetryCount)
 AC_INT_PROP(_actionRetryIntervalMs, ActionRetryIntervalMs, kACKeyActionRetryMs)
 AC_BOOL_PROP(_skipFailedAction,     SkipFailedAction,      kACKeyActionSkipOnFail)
+AC_DBL_PROP(_floatEdgeDelaySec,     FloatEdgeDelaySec,     kACKeyFloatEdgeDelay)
 AC_DBL_PROP(_autoStartDelay,  AutoStartDelay,  kACKeyAutoStartDelay)
 AC_DBL_PROP(_autoStartMinGap, AutoStartMinGap, kACKeyAutoStartMinGap)
 AC_STR_PROP(_touchText,             TouchText,             kACKeyTouchText)

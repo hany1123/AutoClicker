@@ -82,6 +82,20 @@ static BOOL ACIsSystemOverlayWindow(UIWindow *w) {
     return img;
 }
 
+// 框选区域是 UIKit「点」坐标；截图是带 scale 的位图，这里换算成像素再裁剪
+- (NSString *)templateBase64ForRect:(CGRect)rect image:(UIImage *)image {
+    if (!image || !image.CGImage || rect.size.width < 8 || rect.size.height < 8) return nil;
+    CGFloat s = image.scale > 0 ? image.scale : 1.0;
+    CGRect px = CGRectMake(MAX(0, rect.origin.x * s), MAX(0, rect.origin.y * s),
+                           rect.size.width * s, rect.size.height * s);
+    CGImageRef sub = CGImageCreateWithImageInRect(image.CGImage, px);
+    if (!sub) return nil;
+    UIImage *crop = [UIImage imageWithCGImage:sub scale:s orientation:UIImageOrientationUp];
+    CGImageRelease(sub);
+    NSData *png = UIImagePNGRepresentation(crop);
+    return png.length ? [png base64EncodedStringWithOptions:0] : nil;
+}
+
 #pragma mark - 像素与识色
 
 - (uint32_t)rgbAtPoint:(CGPoint)point image:(UIImage *)image {

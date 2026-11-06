@@ -57,23 +57,31 @@ static char kACFieldKey;
     [window addSubview:_mask];
 
     _panel = [[UIView alloc] initWithFrame:CGRectMake((b.size.width - w)/2, (b.size.height - h)/2, w, h)];
-    _panel.backgroundColor = [UIColor colorWithWhite:0.97 alpha:1.0];
-    _panel.layer.cornerRadius = 16;
+    _panel.backgroundColor = ACBG;
+    _panel.layer.cornerRadius = 18;
     _panel.clipsToBounds = YES;
     [_mask addSubview:_panel];
 
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, w - 56, 46)];
-    title.text = @"  连点器 5.0 · 设置";
+    // 顶部蓝色渐变标题条
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 46)];
+    header.backgroundColor = ACBlue;
+    ACApplyBlueGradient(header);
+    [_panel addSubview:header];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, w - 78, 46)];
+    title.text = @"连点器 5.0 · 设置";
     title.font = [UIFont boldSystemFontOfSize:16];
-    title.textColor = ACPanelText;
-    [_panel addSubview:title];
+    title.textColor = [UIColor whiteColor];
+    [header addSubview:title];
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
-    close.frame = CGRectMake(w - 52, 6, 44, 34);
+    close.frame = CGRectMake(w - 58, 6, 50, 34);
     [close setTitle:@"关闭" forState:UIControlStateNormal];
+    [close setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    close.titleLabel.font = [UIFont systemFontOfSize:14];
     [close addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
-    [_panel addSubview:close];
+    [header addSubview:close];
 
     _scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 46, w, h - 46)];
+    _scroll.backgroundColor = ACBG;
     [_panel addSubview:_scroll];
     _y = 8;
 
@@ -97,12 +105,25 @@ static char kACFieldKey;
 - (CGFloat)rowWidth { return _scroll.frame.size.width - 24; }
 
 - (UILabel *)section:(NSString *)text {
-    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(12, _y, [self rowWidth], 26)];
+    // 白色胶囊卡片 + 左侧蓝色竖条，分区层次更清楚
+    UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(12, _y, [self rowWidth], 28)];
+    pill.backgroundColor = ACCard;
+    pill.layer.cornerRadius = 9;
+    pill.layer.shadowColor = [UIColor blackColor].CGColor;
+    pill.layer.shadowOpacity = 0.05;
+    pill.layer.shadowRadius = 4;
+    pill.layer.shadowOffset = CGSizeMake(0, 1);
+    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 5, 3, 18)];
+    bar.backgroundColor = ACBlue;
+    bar.layer.cornerRadius = 1.5;
+    [pill addSubview:bar];
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(12, 0, [self rowWidth] - 20, 28)];
     l.text = text;
     l.font = [UIFont boldSystemFontOfSize:13];
-    l.textColor = [UIColor colorWithRed:0.10 green:0.35 blue:0.75 alpha:1];
-    [_scroll addSubview:l];
-    _y += 30;
+    l.textColor = ACBlueDeep;
+    [pill addSubview:l];
+    [_scroll addSubview:pill];
+    _y += 34;
     return l;
 }
 
@@ -112,7 +133,7 @@ static char kACFieldKey;
     l.textColor = ACPanelText;
     [_scroll addSubview:l];
     UISwitch *s = [[UISwitch alloc] initWithFrame:CGRectMake(_scroll.frame.size.width - 64, _y + 2, 51, 31)];
-    s.on = on; s.tag = (NSInteger)_fields.count + 9000;
+    s.on = on; s.onTintColor = ACBlue; s.tag = (NSInteger)_fields.count + 9000;
     [s addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
     objc_setAssociatedObject(s, &kACRowActionKey, [action copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [_scroll addSubview:s];
@@ -125,7 +146,11 @@ static char kACFieldKey;
     l.textColor = ACPanelText;
     [_scroll addSubview:l];
     UITextField *tf = [[UITextField alloc] initWithFrame:CGRectMake(_scroll.frame.size.width - 132, _y + 2, 120, 30)];
-    tf.borderStyle = UITextBorderStyleRoundedRect;
+    tf.borderStyle = UITextBorderStyleNone;
+    tf.backgroundColor = ACBlueSoft;
+    tf.layer.cornerRadius = 8;
+    tf.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 30)];
+    tf.leftViewMode = UITextFieldViewModeAlways;
     tf.font = [UIFont systemFontOfSize:12];
     tf.text = value;
     tf.textColor = ACPanelText;
@@ -133,7 +158,7 @@ static char kACFieldKey;
         attributes:@{NSForegroundColorAttributeName: ACPanelMuted, NSFontAttributeName: [UIFont systemFontOfSize:11]}];
     tf.keyboardType = ([key isEqualToString:@"bundle"] || [key isEqualToString:@"script"])
                       ? UIKeyboardTypeDefault : UIKeyboardTypeNumbersAndPunctuation;
-    tf.backgroundColor = [UIColor whiteColor];
+    tf.backgroundColor = ACBlueSoft;
     objc_setAssociatedObject(tf, &kACFieldKey, key, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [tf addTarget:self action:@selector(fieldChanged:) forControlEvents:UIControlEventEditingDidEnd];
     [_fields addObject:tf];
@@ -145,10 +170,24 @@ static char kACFieldKey;
     UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
     b.frame = CGRectMake(12, _y, [self rowWidth], 34);
     [b setTitle:text forState:UIControlStateNormal];
-    [b setTitleColor:ACPanelText forState:UIControlStateNormal];
     b.titleLabel.font = [UIFont systemFontOfSize:13];
-    b.backgroundColor = [UIColor whiteColor];
-    b.layer.cornerRadius = 8;
+    b.layer.cornerRadius = 9;
+    BOOL primary = [text containsString:@"动作列表"] || [text containsString:@"脚本管理"]
+                || [text containsString:@"加载内置示范"];
+    if (primary) {
+        [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        b.backgroundColor = ACBlue;
+        ACApplyBlueGradient(b);
+    } else {
+        [b setTitleColor:ACInk forState:UIControlStateNormal];
+        b.backgroundColor = ACCard;
+        b.layer.borderWidth = 0.5;
+        b.layer.borderColor = ACHair.CGColor;
+    }
+    b.layer.shadowColor = [UIColor blackColor].CGColor;
+    b.layer.shadowOpacity = primary ? 0.16 : 0.05;
+    b.layer.shadowRadius = 5;
+    b.layer.shadowOffset = CGSizeMake(0, 2);
     [b addTarget:self action:@selector(buttonTapped:) forControlEvents:UIControlEventTouchUpInside];
     objc_setAssociatedObject(b, &kACRowActionKey, [action copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [_scroll addSubview:b];
@@ -183,6 +222,7 @@ static char kACFieldKey;
     else if ([key isEqualToString:@"roundMs"])    c.roundIntervalMs = MAX(20, (NSInteger)v);
     else if ([key isEqualToString:@"actionRetryCount"]) c.actionRetryCount = MIN(10, MAX(0, (NSInteger)v));
     else if ([key isEqualToString:@"actionRetryMs"])   c.actionRetryIntervalMs = MAX(50, (NSInteger)v);
+    else if ([key isEqualToString:@"edgeDelaySec"])    c.floatEdgeDelaySec = MIN(60, MAX(0, v));
     else if ([key isEqualToString:@"channel"]) {
         NSInteger ch = (NSInteger)v;
         if (ch < 0 || ch > 2) ch = 2;
@@ -309,7 +349,7 @@ static char kACFieldKey;
     [self inputRow:@"定时停止（HH:MM，-1关闭）"
              value:[self clockString:c.timedStopSec]
        placeholder:@"22:00" key:@"timedStopHM"];
-    [self switchRow:@"使用原版引擎（默认关，用自带引擎）" on:c.useOriginalEngine changed:^(UIView *v) {
+    [self switchRow:@"备用兼容引擎（高级选项，默认关）" on:c.useOriginalEngine changed:^(UIView *v) {
         [ACConfig shared].useOriginalEngine = [(UISwitch *)v isOn];
     }];
 
@@ -407,13 +447,14 @@ static char kACFieldKey;
         });
     }];
 
-    [self buttonRow:@"🔍 原版引擎诊断（在原版手动执行一次后查看）" action:^(UIView *v) {
+    [self buttonRow:@"🔍 运行诊断（触摸 / 窗口 / 执行记录）" action:^(UIView *v) {
         NSString *text = [ACOriginalBridge diagnosticText];
         NSString *hit = gACHitDiag.length
             ? [NSString stringWithFormat:@"\n\n===== 窗口命中记录 =====\n%@", gACHitDiag]
             : @"\n\n===== 窗口命中记录 =====\n（空）";
-        text = [text stringByAppendingString:hit];
-        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"原版引擎诊断"
+        text = [[text stringByAppendingString:hit]
+                stringByReplacingOccurrencesOfString:@"原版" withString:@"兼容引擎"];
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"运行诊断"
             message:text.length > 1500
                 ? [[text substringToIndex:1500] stringByAppendingString:@"\n…（点「复制」看全部）"]
                 : text
@@ -428,7 +469,7 @@ static char kACFieldKey;
         [w.rootViewController presentViewController:ac animated:YES completion:nil];
     }];
 
-    [self section:@"⑤  辅助功能（复刻原版）"];
+    [self section:@"⑤  辅助功能"];
     [self switchRow:@"🛡 无 UI 模式（重启 App 后生效）" on:c.headlessMode changed:^(UIView *v) {
         [ACConfig shared].headlessMode = [(UISwitch *)v isOn];
         [[ACFloatingPanel shared] flashToast:@"重启 App 后生效；无 UI 时连按 3 次音量键可唤出设置"];
@@ -441,30 +482,30 @@ static char kACFieldKey;
     [self switchRow:@"悬浮球显示" on:c.floatMode changed:^(UIView *v) { [ACConfig shared].floatMode = [(UISwitch *)v isOn]; }];
     [self switchRow:@"🪝 贴边变白色长条（吸附隐藏）" on:c.floatEdge changed:^(UIView *v) {
         [ACConfig shared].floatEdge = [(UISwitch *)v isOn];
-        [[ACFloatingPanel shared] flashToast:@"拖悬浮球到屏幕左右边缘即收成白色长条，点长条展开"];
+        [[ACFloatingPanel shared] flashToast:@"拖到左右边缘，停留几秒后收成白色长条；点长条展开"];
     }];
+    [self inputRow:@"贴边隐藏延迟（秒，0=立即）"
+             value:[NSString stringWithFormat:@"%.1f", c.floatEdgeDelaySec]
+       placeholder:@"3" key:@"edgeDelaySec"];
     [self switchRow:@"悬浮球圆形（关=方形）" on:(c.floatShape == 1) changed:^(UIView *v) { [ACConfig shared].floatShape = [(UISwitch *)v isOn] ? 1 : 0; }];
     [self switchRow:@"触摸轨迹显示" on:c.touchTrail changed:^(UIView *v) { [ACConfig shared].touchTrail = [(UISwitch *)v isOn]; }];
     [self switchRow:@"触摸轨迹圆环" on:c.touchRing changed:^(UIView *v) { [ACConfig shared].touchRing = [(UISwitch *)v isOn]; }];
 
     [self section:@"⑥  说明"];
-    UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(12, _y, [self rowWidth], 225)];
+    UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(12, _y, [self rowWidth], 268)];
     note.numberOfLines = 0;
     note.font = [UIFont systemFontOfSize:11];
     note.textColor = ACPanelMuted;
-    note.text = @"【自带引擎】默认不依赖原版，动作/脚本全在本插件里配置：\n"
-                 "动作列表可添加 9 种动作（点击/双击/长按/滑动/等待/识图/识色/识字/录制），\n"
-                 "每个动作都能设执行次数与「每次动作等待」控制点击频率，并可屏幕选点。\n"
-                 "脚本管理支持另存/加载/重命名/删除/复制 JSON/粘贴导入/设为自启脚本。\n"
-                 "多脚本时点「⭐ 默认配置」下拉选择，启动时会自动载入；脚本管理里也能直接「设为默认」。\n"
-                 "识字支持 * 通配（如 解锁第*天，*=1~30），{1-30} 会展开成具体天数。\n"
-                 "「自动停止关键词」命中屏幕文字后自动停（示范脚本用它停工）。\n\n"
-                 "定时启动/停止直接填 HH:MM（如 08:30）。\n"
-                 "急停四通道：音量键 / 点悬浮球 / 长按悬浮球 / 屏幕三连击。\n"
-                 "若仍出现触摸拦截：打开「无 UI 模式」并重启 App；\n"
-                 "无 UI 时连按 3 次音量键可唤出设置面板。";
+    note.text = @"【动作】9 种动作（点击/双击/长按/滑动/等待/识图/识色/识字/录制），可屏幕选点、设执行次数与间隔。\n"
+                 "【手机端识别】识图用「屏幕框选图案做模板」拖一下截模板；识色用「屏幕取色」点一下自动填坐标和颜色；识字用「识字测试」查看屏幕认到的原文。\n"
+                 "【脚本】另存 / 加载 / 改名 / 删除 / 导入导出；左滑快捷设默认、自启、删除，右滑快速加载；「⭐ 默认配置」启动时自动载入。\n"
+                 "【容错循环】动作没命中会自动重试，仍失败就跳过继续，下一轮从头再来，不会因单个动作停摆。\n"
+                 "【自动停止】屏幕出现「自动停止关键词」即全局急停。识字支持 * 通配（解锁第*天，*=1~30）。\n"
+                 "【悬浮球】拖到左右边缘停留几秒后收成白色长条，点长条展开；延迟时间可自定义。\n"
+                 "定时启动/停止填 HH:MM（如 08:30）。急停四通道：音量键 / 点悬浮球 / 长按悬浮球 / 屏幕三连击。\n"
+                 "若出现触摸拦截：打开「无 UI 模式」并重启 App；无 UI 时连按 3 次音量键可唤出设置。";
     [_scroll addSubview:note];
-    _y += 232;
+    _y += 275;
 }
 
 - (void)editActions {

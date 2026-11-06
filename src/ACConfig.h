@@ -36,6 +36,7 @@
 @property (nonatomic, assign) NSInteger actionRetryCount;       // 失败自动重试次数（0=不重试，最多10）
 @property (nonatomic, assign) NSInteger actionRetryIntervalMs;  // 重试间隔毫秒
 @property (nonatomic, assign) BOOL   skipFailedAction;          // 失败后跳过继续（默认 YES）
+@property (nonatomic, assign) double floatEdgeDelaySec;        // 拖到边缘后延迟几秒再收成白色长条（默认 3 秒）
 
 // 内置示范脚本（首次启动写入脚本目录，用户可自由改名/编辑）
 - (NSString *)builtinDemoScriptName;
