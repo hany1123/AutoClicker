@@ -70,12 +70,12 @@ static char kACFieldKey;
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, w - 78, 46)];
     title.text = @"连点器 5.0 · 设置";
     title.font = [UIFont boldSystemFontOfSize:16];
-    title.textColor = [UIColor whiteColor];
+    title.textColor = ACOnTheme;
     [header addSubview:title];
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
     close.frame = CGRectMake(w - 58, 6, 50, 34);
     [close setTitle:@"关闭" forState:UIControlStateNormal];
-    [close setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [close setTitleColor:ACOnTheme forState:UIControlStateNormal];
     close.titleLabel.font = [UIFont systemFontOfSize:14];
     [close addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
     [header addSubview:close];
@@ -120,7 +120,7 @@ static char kACFieldKey;
     UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(12, 0, [self rowWidth] - 20, 28)];
     l.text = text;
     l.font = [UIFont boldSystemFontOfSize:13];
-    l.textColor = ACBlueDeep;
+    l.textColor = ACThemeText;
     [pill addSubview:l];
     [_scroll addSubview:pill];
     _y += 34;
@@ -175,7 +175,7 @@ static char kACFieldKey;
     BOOL primary = [text containsString:@"动作列表"] || [text containsString:@"脚本管理"]
                 || [text containsString:@"加载内置示范"];
     if (primary) {
-        [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        [b setTitleColor:ACOnTheme forState:UIControlStateNormal];
         b.backgroundColor = ACBlue;
         ACApplyBlueGradient(b);
     } else {

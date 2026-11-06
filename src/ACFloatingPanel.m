@@ -254,8 +254,8 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
     }
     _ball.layer.shadowOpacity = 0;
     _ball.layer.cornerRadius = (c.floatShape == 1) ? 24 : 8;
-    _ball.backgroundColor = [UIColor colorWithRed:0.13 green:0.42 blue:0.85 alpha:0.92];
-    [_ball setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    _ball.backgroundColor = ACBlue;
+    [_ball setTitleColor:ACOnTheme forState:UIControlStateNormal];
     UIImage *icon = nil;
     if (c.customIcon) {
         NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
@@ -374,7 +374,7 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         b.titleEdgeInsets = UIEdgeInsetsMake(0, 8, 0, 0);
         b.layer.cornerRadius = 9;
         if (i == 0) {   // 主操作（开始/停止）用蓝色渐变突出
-            [b setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+            [b setTitleColor:ACOnTheme forState:UIControlStateNormal];
             b.backgroundColor = ACBlue;
             ACApplyBlueGradient(b);
         } else {
@@ -474,6 +474,7 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         _editingWindow.acAllowKey = YES;   // 输入框需要键盘
         _editingWindow.windowLevel = UIWindowLevelAlert + 50;
         _editingWindow.accessibilityIdentifier = @"LBB5_AC_WINDOW";  // 编辑窗抢了 keyWindow，OCR 必须排除
+        _editingWindow.tintColor = ACThemeText;   // 系统弹窗/按钮也跟随琥珀金主题
         _editingWindow.backgroundColor = [UIColor clearColor];
         _editingWindow.rootViewController = [[UIViewController alloc] init];
         // rootVC 的全屏 view 绝不能拦截触摸，否则设置面板关掉后窗口仍吞事件

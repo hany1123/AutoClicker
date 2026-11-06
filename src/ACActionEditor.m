@@ -10,6 +10,7 @@
 #import "ACRecorder.h"
 #import "ACFloatingPanel.h"
 #import "ACRecognition.h"
+#import <QuartzCore/QuartzCore.h>
 #import <math.h>
 #import <stdlib.h>
 
@@ -60,6 +61,15 @@ static NSString *ACShortLabel(NSString *label) {
     UIView   *_rectBox;
     UIWindow  *_recordWindow;
     ACAction  *_recordingAction;
+    // 长按拖动排序
+    UIView      *_dragSnap;
+    NSIndexPath *_dragTo;
+    CGPoint      _dragTouchOffset;
+    BOOL         _dragging;
+    double       _dragEndTime;
+    // 删除后可在右滑菜单里撤销
+    ACAction    *_lastDeletedAction;
+    NSInteger    _lastDeletedIndex;
 }
 - (void)editActionFull:(ACAction *)a index:(NSInteger)idx;
 - (void)applyEditFields:(NSArray<NSString *> *)v toAction:(ACAction *)a specCount:(NSInteger)n;
@@ -74,6 +84,13 @@ static NSString *ACShortLabel(NSString *label) {
 - (void)testRecognitionForAction:(ACAction *)a index:(NSInteger)idx
                            alert:(UIAlertController *)ac specCount:(NSInteger)spec;
 - (void)showRecognitionResult:(NSString *)text action:(ACAction *)a index:(NSInteger)idx;
+- (void)longPressReorder:(UILongPressGestureRecognizer *)g;
+- (void)askDeleteActionAtIndex:(NSInteger)idx;
+- (void)deleteActionNow:(NSInteger)idx;
+- (void)undoDeleteAction;
+- (void)duplicateActionAtIndex:(NSInteger)idx;
+- (void)moveToTop:(NSInteger)idx;
+- (void)moveToBottom:(NSInteger)idx;
 @end
 
 @implementation ACActionEditor
@@ -87,6 +104,7 @@ static NSString *ACShortLabel(NSString *label) {
 
 - (instancetype)init {
     if (self = [super init]) {
+        _lastDeletedIndex = -1;
         [[NSNotificationCenter defaultCenter] addObserver:self
             selector:@selector(recordFinished)
             name:kACNotifyEditorRecordDone object:nil];
@@ -119,13 +137,13 @@ static NSString *ACShortLabel(NSString *label) {
     [_panel addSubview:header];
     _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, w - 86, 46)];
     _titleLabel.font = [UIFont boldSystemFontOfSize:15];
-    _titleLabel.textColor = [UIColor whiteColor];
+    _titleLabel.textColor = ACOnTheme;
     [header addSubview:_titleLabel];
 
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
     close.frame = CGRectMake(w - 62, 6, 50, 34);
     [close setTitle:@"完成" forState:UIControlStateNormal];
-    [close setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [close setTitleColor:ACOnTheme forState:UIControlStateNormal];
     close.titleLabel.font = [UIFont systemFontOfSize:14];
     [close addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
     [header addSubview:close];
@@ -138,10 +156,26 @@ static NSString *ACShortLabel(NSString *label) {
     _table.layer.cornerRadius = 10;
     [_panel addSubview:_table];
 
+    // 手势说明常驻表头，免得记不住哪边滑是什么
+    UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, w, 36)];
+    tip.numberOfLines = 2;
+    tip.text = @"  👉 右滑：删除 / 复制 / 上下移 / 撤销    👈 左滑：置顶 / 置底\n"
+               @"  ✋ 长按条目拖动排序    ·    点一下编辑参数";
+    tip.font = [UIFont systemFontOfSize:10];
+    tip.textColor = ACThemeText;
+    tip.backgroundColor = ACBlueSoft;
+    _table.tableHeaderView = tip;
+
+    UILongPressGestureRecognizer *lg = [[UILongPressGestureRecognizer alloc]
+        initWithTarget:self action:@selector(longPressReorder:)];
+    lg.minimumPressDuration = 0.4;
+    lg.cancelsTouchesInView = NO;     // 长按识别后不吞掉单点编辑
+    [_table addGestureRecognizer:lg];
+
     UIButton *add = [UIButton buttonWithType:UIButtonTypeSystem];
     add.frame = CGRectMake(12, h - 44, w - 24, 36);
     [add setTitle:@"＋  添加动作" forState:UIControlStateNormal];
-    [add setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [add setTitleColor:ACOnTheme forState:UIControlStateNormal];
     add.backgroundColor = ACBlue;
     add.layer.cornerRadius = 10;
     ACApplyBlueGradient(add);
@@ -169,12 +203,46 @@ static NSString *ACShortLabel(NSString *label) {
 
 - (void)reload {
     if (!_mask) return;
-    _titleLabel.text = [NSString stringWithFormat:@"动作列表（%lu 个，点条目编辑）",
+    _titleLabel.text = [NSString stringWithFormat:@"动作列表（%lu 个）",
                        (unsigned long)[ACConfig shared].actions.count];
     [_table reloadData];
 }
 
 #pragma mark - 表格
+
+// 左侧色条按动作类型区分，一眼看出这条是点击还是识别
+static UIColor *ACTypeColor(ACActionType t) {
+    switch (t) {
+        case ACActionTypeTap:        return ACThemeText;
+        case ACActionTypeDoubleTap:  return [UIColor colorWithRed:0.30 green:0.55 blue:0.92 alpha:1];
+        case ACActionTypeLongPress:  return [UIColor colorWithRed:0.45 green:0.35 blue:0.85 alpha:1];
+        case ACActionTypeSwipe:      return [UIColor colorWithRed:0.65 green:0.35 blue:0.85 alpha:1];
+        case ACActionTypeWait:       return [UIColor colorWithWhite:0.60 alpha:1];
+        case ACActionTypeFindImage:  return [UIColor colorWithRed:0.95 green:0.62 blue:0.08 alpha:1];
+        case ACActionTypeFindColor:  return [UIColor colorWithRed:0.16 green:0.66 blue:0.38 alpha:1];
+        case ACActionTypeFindText:   return [UIColor colorWithRed:0.05 green:0.68 blue:0.68 alpha:1];
+        case ACActionTypeRecord:     return [UIColor colorWithRed:0.88 green:0.30 blue:0.35 alpha:1];
+    }
+    return ACBlue;
+}
+
+// 右侧同时提示「≡可长按拖动」和「›点一下编辑」
+static UIView *ACAccessoryView(void) {
+    UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 44, 30)];
+    UILabel *grip = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 20, 30)];
+    grip.text = @"≡";
+    grip.font = [UIFont systemFontOfSize:17];
+    grip.textColor = [UIColor colorWithWhite:0.75 alpha:1];
+    grip.textAlignment = NSTextAlignmentCenter;
+    [v addSubview:grip];
+    UILabel *arrow = [[UILabel alloc] initWithFrame:CGRectMake(20, 0, 18, 30)];
+    arrow.text = @"›";
+    arrow.font = [UIFont systemFontOfSize:22];
+    arrow.textColor = [UIColor colorWithWhite:0.78 alpha:1];
+    arrow.textAlignment = NSTextAlignmentCenter;
+    [v addSubview:arrow];
+    return v;
+}
 
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
     return [ACConfig shared].actions.count;
@@ -192,12 +260,270 @@ static NSString *ACShortLabel(NSString *label) {
     c.detailTextLabel.textColor = EDMuted;
     c.detailTextLabel.font = [UIFont systemFontOfSize:11];
     c.backgroundColor = [UIColor whiteColor];
-    c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    c.accessoryType = UITableViewCellAccessoryNone;
+    c.accessoryView = ACAccessoryView();
+    c.hidden = NO;                 // 拖动排序时隐藏过，复用时必须复位
+    UIView *bar = [c.contentView viewWithTag:771];
+    if (!bar) {
+        bar = [[UIView alloc] initWithFrame:CGRectMake(0, 7, 3, 30)];
+        bar.tag = 771;
+        bar.layer.cornerRadius = 1.5;
+        [c.contentView addSubview:bar];
+    }
+    bar.backgroundColor = ACTypeColor(a.type);
     return c;
 }
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [tv deselectRowAtIndexPath:ip animated:YES];
+    // 刚拖完的那一下松手不算「点条目编辑」
+    if (_dragging || [NSProcessInfo processInfo].systemUptime - _dragEndTime < 0.4) return;
+    if (ip.row >= (NSInteger)[ACConfig shared].actions.count) return;
     [self editActionFull:[ACConfig shared].actions[ip.row] index:ip.row];
+}
+
+#pragma mark - 右滑：删除 / 复制 / 上下移 / 撤销（用户指定的主操作菜单）
+
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tv
+    leadingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
+    NSInteger idx = ip.row;
+    if (idx >= (NSInteger)[ACConfig shared].actions.count) return nil;
+    __weak typeof(self) weak = self;
+    NSMutableArray<UIContextualAction *> *items = [NSMutableArray array];
+
+    UIContextualAction *del = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
+        title:@"🗑 删除" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            done(YES);   // 带二次确认，防误删
+            dispatch_async(dispatch_get_main_queue(), ^{ [weak askDeleteActionAtIndex:idx]; });
+        }];
+    [items addObject:del];
+
+    UIContextualAction *copy = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+        title:@"📋 复制" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            [weak duplicateActionAtIndex:idx]; done(YES);
+        }];
+    copy.backgroundColor = ACThemeText;
+    [items addObject:copy];
+
+    UIContextualAction *up = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+        title:@"⬆ 上移" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            [weak moveUp:idx]; done(YES);
+        }];
+    up.backgroundColor = [UIColor colorWithRed:0.42 green:0.37 blue:0.28 alpha:1];
+    [items addObject:up];
+
+    UIContextualAction *down = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+        title:@"⬇ 下移" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            [weak moveDown:idx]; done(YES);
+        }];
+    down.backgroundColor = [UIColor colorWithRed:0.42 green:0.37 blue:0.28 alpha:1];
+    [items addObject:down];
+
+    if (_lastDeletedAction && _lastDeletedIndex >= 0) {
+        UIContextualAction *undo = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+            title:@"↩️ 撤销" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+                [weak undoDeleteAction]; done(YES);
+            }];
+        undo.backgroundColor = ACGreen;
+        [items addObject:undo];
+    }
+
+    UISwipeActionsConfiguration *cfg = [UISwipeActionsConfiguration configurationWithActions:items];
+    cfg.performsFirstActionWithFullSwipe = NO;   // 禁止一滑到底直接删
+    return cfg;
+}
+
+#pragma mark - 左滑：置顶 / 置底 / 快速编辑
+
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tv
+    trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
+    NSInteger idx = ip.row;
+    if (idx >= (NSInteger)[ACConfig shared].actions.count) return nil;
+    __weak typeof(self) weak = self;
+
+    UIContextualAction *top = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+        title:@"⏫ 置顶" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            [weak moveToTop:idx]; done(YES);
+        }];
+    top.backgroundColor = ACGold;
+
+    UIContextualAction *bottom = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+        title:@"⏬ 置底" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            [weak moveToBottom:idx]; done(YES);
+        }];
+    bottom.backgroundColor = [UIColor colorWithRed:0.35 green:0.30 blue:0.22 alpha:1];
+
+    UIContextualAction *edit = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
+        title:@"✎ 编辑" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            done(YES);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (idx < (NSInteger)[ACConfig shared].actions.count)
+                    [weak editActionFull:[ACConfig shared].actions[idx] index:idx];
+            });
+        }];
+    edit.backgroundColor = ACThemeText;
+
+    UISwipeActionsConfiguration *cfg =
+        [UISwipeActionsConfiguration configurationWithActions:@[edit, top, bottom]];
+    cfg.performsFirstActionWithFullSwipe = NO;
+    return cfg;
+}
+
+#pragma mark - 列表操作实现
+
+- (void)askDeleteActionAtIndex:(NSInteger)idx {
+    NSMutableArray *arr = [ACConfig shared].actions;
+    if (idx < 0 || idx >= (NSInteger)arr.count) return;
+    ACAction *a = arr[idx];
+    __weak typeof(self) weak = self;
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"删除动作"
+        message:[NSString stringWithFormat:@"确定删除第 %ld 个？\n%@\n\n删错了可在右滑菜单点「↩️ 撤销」找回。",
+                 (long)idx + 1, a.summary ?: ACActionTypeName(a.type)]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"🗑 删除" style:UIAlertActionStyleDestructive
+        handler:^(UIAlertAction *x) { [weak deleteActionNow:idx]; }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)deleteActionNow:(NSInteger)idx {
+    NSMutableArray *arr = [ACConfig shared].actions;
+    if (idx < 0 || idx >= (NSInteger)arr.count) return;
+    _lastDeletedAction = arr[idx];
+    _lastDeletedIndex = idx;
+    [arr removeObjectAtIndex:idx];
+    [[ACConfig shared] saveCurrentIfNeeded];
+    [self reload];
+    [[ACFloatingPanel shared] flashToast:@"🗑 已删除 · 右滑任意条目可「↩️ 撤销」"];
+}
+
+- (void)undoDeleteAction {
+    if (!_lastDeletedAction || _lastDeletedIndex < 0) return;
+    NSMutableArray *arr = [ACConfig shared].actions;
+    NSInteger at = MIN(_lastDeletedIndex, (NSInteger)arr.count);
+    [arr insertObject:_lastDeletedAction atIndex:at];
+    _lastDeletedAction = nil;
+    _lastDeletedIndex = -1;
+    [[ACConfig shared] saveCurrentIfNeeded];
+    [self reload];
+    [[ACFloatingPanel shared] flashToast:@"↩️ 已撤销删除，动作回到原位"];
+}
+
+- (void)duplicateActionAtIndex:(NSInteger)idx {
+    NSMutableArray *arr = [ACConfig shared].actions;
+    if (idx < 0 || idx >= (NSInteger)arr.count) return;
+    ACAction *copy = [ACAction actionWithDictionary:[arr[idx] toDictionary]];
+    if (!copy) return;
+    [arr insertObject:copy atIndex:idx + 1];
+    [[ACConfig shared] saveCurrentIfNeeded];
+    [self reload];
+    [[ACFloatingPanel shared] flashToast:@"📋 已复制一份，插在后面"];
+}
+
+- (void)moveToTop:(NSInteger)idx {
+    NSMutableArray *arr = [ACConfig shared].actions;
+    if (idx <= 0 || idx >= (NSInteger)arr.count) return;
+    ACAction *a = arr[idx];
+    [arr removeObjectAtIndex:idx];
+    [arr insertObject:a atIndex:0];
+    [[ACConfig shared] saveCurrentIfNeeded];
+    [self reload];
+    [[ACFloatingPanel shared] flashToast:@"⏫ 已置顶"];
+}
+
+- (void)moveToBottom:(NSInteger)idx {
+    NSMutableArray *arr = [ACConfig shared].actions;
+    if (idx < 0 || idx >= (NSInteger)arr.count - 1) return;
+    ACAction *a = arr[idx];
+    [arr removeObjectAtIndex:idx];
+    [arr addObject:a];
+    [[ACConfig shared] saveCurrentIfNeeded];
+    [self reload];
+    [[ACFloatingPanel shared] flashToast:@"⏬ 已置底"];
+}
+
+#pragma mark - 长按拖动排序（快照跟随手指，实时换位，松手即保存）
+
+- (void)longPressReorder:(UILongPressGestureRecognizer *)g {
+    CGPoint p = [g locationInView:_table];
+    NSIndexPath *ip = [_table indexPathForRowAtPoint:p];
+
+    if (g.state == UIGestureRecognizerStateBegan) {
+        if (!ip || _dragSnap) return;
+        UITableViewCell *cell = [_table cellForRowAtIndexPath:ip];
+        if (!cell) return;
+        _dragging = YES;
+        _dragTo = ip;
+        _dragTouchOffset = CGPointMake(0, p.y - cell.center.y);
+
+        UIGraphicsBeginImageContextWithOptions(cell.bounds.size, NO, 0);
+        [cell.layer renderInContext:UIGraphicsGetCurrentContext()];
+        UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+        UIImageView *snap = [[UIImageView alloc] initWithImage:img];
+        snap.frame = cell.frame;
+        snap.layer.shadowColor = [UIColor blackColor].CGColor;
+        snap.layer.shadowOpacity = 0.30;
+        snap.layer.shadowRadius = 8;
+        snap.layer.shadowOffset = CGSizeMake(0, 3);
+        [_table addSubview:snap];
+        _dragSnap = snap;
+        cell.hidden = YES;
+        [UIView animateWithDuration:0.15 animations:^{
+            snap.transform = CGAffineTransformMakeScale(1.03, 1.03);
+        }];
+        return;
+    }
+
+    if (g.state == UIGestureRecognizerStateChanged) {
+        if (!_dragSnap) return;
+        _dragSnap.center = CGPointMake(_table.bounds.size.width / 2, p.y - _dragTouchOffset.y);
+
+        if (ip && _dragTo && ip.row != _dragTo.row) {
+            NSMutableArray *arr = [ACConfig shared].actions;
+            NSInteger from = _dragTo.row, to = ip.row;
+            if (from >= 0 && from < (NSInteger)arr.count &&
+                to >= 0 && to < (NSInteger)arr.count) {
+                ACAction *moving = arr[from];
+                [arr removeObjectAtIndex:from];
+                [arr insertObject:moving atIndex:to];
+                NSIndexPath *old = _dragTo;
+                [_table beginUpdates];
+                [_table moveRowAtIndexPath:old toIndexPath:ip];
+                [_table endUpdates];
+                _dragTo = ip;
+                // cell 会被复用，统一复位后只隐藏当前占位格
+                for (UITableViewCell *v in _table.visibleCells) v.hidden = NO;
+                [_table cellForRowAtIndexPath:ip].hidden = YES;
+            }
+        }
+        // 拖到上下边缘时轻微自动滚动，长脚本也能一路拖到底
+        CGFloat offY = _table.contentOffset.y;
+        CGFloat maxY = MAX(0, _table.contentSize.height - _table.bounds.size.height);
+        if (p.y < offY + 55)
+            _table.contentOffset = CGPointMake(0, MAX(0, offY - 6));
+        else if (p.y > offY + _table.bounds.size.height - 55)
+            _table.contentOffset = CGPointMake(0, MIN(maxY, offY + 6));
+        return;
+    }
+
+    if (!_dragSnap) return;   // Ended / Cancelled / Failed
+    UIView *snap = _dragSnap;
+    NSIndexPath *final = _dragTo;
+    _dragSnap = nil;
+    for (UITableViewCell *v in _table.visibleCells) v.hidden = NO;
+    CGRect target = final ? [_table cellForRowAtIndexPath:final].frame : snap.frame;
+    if (CGRectIsEmpty(target)) target = snap.frame;
+    [UIView animateWithDuration:0.18 animations:^{
+        snap.frame = target;
+        snap.transform = CGAffineTransformIdentity;
+    } completion:^(BOOL ok) { [snap removeFromSuperview]; }];
+
+    [[ACConfig shared] saveCurrentIfNeeded];
+    [self reload];
+    _dragTo = nil;
+    _dragging = NO;
+    _dragEndTime = [NSProcessInfo processInfo].systemUptime;
+    [[ACFloatingPanel shared] flashToast:@"✋ 顺序已保存"];
 }
 
 #pragma mark - 通用编辑弹窗
@@ -257,7 +583,7 @@ static NSString *ACShortLabel(NSString *label) {
             tag.text = [NSString stringWithFormat:@"%@ %@",
                         marks[MIN(n, 9)], ACShortLabel(p[0])];
             tag.font = [UIFont boldSystemFontOfSize:10];
-            tag.textColor = [UIColor colorWithRed:0.10 green:0.35 blue:0.75 alpha:1];
+            tag.textColor = ACThemeText;
             tag.textAlignment = NSTextAlignmentRight;
             tag.adjustsFontSizeToFitWidth = YES;
             tag.minimumScaleFactor = 0.7;
@@ -374,9 +700,8 @@ static NSString *ACShortLabel(NSString *label) {
     [w addSubview:tip];
 
     _rectBox = [[UIView alloc] initWithFrame:CGRectZero];
-    _rectBox.backgroundColor = [[UIColor colorWithRed:0.10 green:0.42 blue:0.85 alpha:1]
-                                colorWithAlphaComponent:0.25];
-    _rectBox.layer.borderColor = [UIColor whiteColor].CGColor;
+    _rectBox.backgroundColor = [ACBlue colorWithAlphaComponent:0.35];
+    _rectBox.layer.borderColor = ACThemeText.CGColor;
     _rectBox.layer.borderWidth = 2;
     _rectBox.layer.cornerRadius = 6;
     _rectBox.userInteractionEnabled = NO;

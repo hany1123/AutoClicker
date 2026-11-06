@@ -176,20 +176,26 @@ static inline CGRect  ACRectFrom(id obj) {
     return CGRectZero;
 }
 
-// ---------- 统一视觉样式：浅色底 + 圆角卡片 + 深蓝主色 ----------
-#define ACBlue      [UIColor colorWithRed:0.10 green:0.38 blue:0.82 alpha:1.0]
-#define ACBlueDeep  [UIColor colorWithRed:0.07 green:0.26 blue:0.60 alpha:1.0]
-#define ACBlueSoft  [UIColor colorWithRed:0.90 green:0.95 blue:1.00 alpha:1.0]
-#define ACGold      [UIColor colorWithRed:0.95 green:0.62 blue:0.08 alpha:1.0]
+// ---------- 统一视觉样式：浅色底 + 圆角卡片 + 琥珀金主题 ----------
+// 主题色 = rgb(255, 185, 23)。ACBlue* 是历史宏名，值已换成金色，保持全工程引用不变。
+#define ACBlue      [UIColor colorWithRed:255.0/255.0 green:185.0/255.0 blue:23.0/255.0 alpha:1.0]
+#define ACBlueDeep  [UIColor colorWithRed:236.0/255.0 green:152.0/255.0 blue:8.0/255.0 alpha:1.0]
+#define ACBlueSoft  [UIColor colorWithRed:1.00 green:0.968 blue:0.895 alpha:1.0]
+// 亮金底上必须用深色文字（白字在 #FFB917 上几乎看不见）
+#define ACOnTheme   [UIColor colorWithRed:0.20 green:0.14 blue:0.02 alpha:1.0]
+// 白/浅底上的主题文字用深琥珀，保证对比度
+#define ACThemeText [UIColor colorWithRed:0.58 green:0.37 blue:0.00 alpha:1.0]
+// 语义色避开主题金，改用橙红/绿做区分
+#define ACGold      [UIColor colorWithRed:0.88 green:0.40 blue:0.08 alpha:1.0]
 #define ACGreen     [UIColor colorWithRed:0.16 green:0.66 blue:0.38 alpha:1.0]
 #define ACInk       [UIColor colorWithWhite:0.13 alpha:1.0]
 #define ACMuted     [UIColor colorWithWhite:0.48 alpha:1.0]
 #define ACCard      [UIColor whiteColor]
-#define ACBG        [UIColor colorWithRed:0.945 green:0.960 blue:0.980 alpha:1.0]
+#define ACBG        [UIColor colorWithRed:0.978 green:0.968 blue:0.950 alpha:1.0]
 #define ACHair      [UIColor colorWithWhite:0.88 alpha:1.0]
 #define ACRadius    12.0
 
-// 标题栏 / 主按钮：从左到右的蓝色渐变
+// 标题栏 / 主按钮：从左到右的主题金渐变
 static inline void ACApplyBlueGradient(UIView *v) {
     UIColor *c1 = ACBlue, *c2 = ACBlueDeep;
     CAGradientLayer *g = [CAGradientLayer layer];

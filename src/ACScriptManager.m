@@ -58,13 +58,13 @@
         [_panel addSubview:header];
         _title = [[UILabel alloc] initWithFrame:CGRectMake(14, 4, w - 90, 34)];
         _title.font = [UIFont boldSystemFontOfSize:14];
-        _title.textColor = [UIColor whiteColor];
+        _title.textColor = ACOnTheme;
         [header addSubview:_title];
 
         UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
         close.frame = CGRectMake(w - 66, 4, 54, 34);
         [close setTitle:@"完成" forState:UIControlStateNormal];
-        [close setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        [close setTitleColor:ACOnTheme forState:UIControlStateNormal];
         close.titleLabel.font = [UIFont systemFontOfSize:14];
         [close addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
         [header addSubview:close];
@@ -77,7 +77,7 @@
             btn.frame = CGRectMake(12 + i * (bw + 4), 46, bw, 34);
             [btn setTitle:titles[i] forState:UIControlStateNormal];
             btn.titleLabel.font = [UIFont systemFontOfSize:12];
-            [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+            [btn setTitleColor:ACOnTheme forState:UIControlStateNormal];
             btn.backgroundColor = ACBlue;
             btn.layer.cornerRadius = 9;
             ACApplyBlueGradient(btn);
@@ -99,7 +99,7 @@
         UILabel *swipeTip = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, w, 26)];
         swipeTip.text = @"  👉 左滑：加载/默认/自启/改名/删除 · 右滑：快速加载 · 点条目：全部操作";
         swipeTip.font = [UIFont systemFontOfSize:10];
-        swipeTip.textColor = ACBlueDeep;
+        swipeTip.textColor = ACThemeText;
         swipeTip.backgroundColor = ACBlueSoft;
         _table.tableHeaderView = swipeTip;
         [_panel addSubview:_table];
@@ -166,7 +166,7 @@
         BOOL isAuto = [n isEqualToString:[ACConfig shared].autoStartScriptName];
         UIView *stripe = [[UIView alloc] initWithFrame:CGRectMake(0, 8, 3, 28)];
         stripe.tag = 77;
-        stripe.backgroundColor = isDef ? ACGold : (isAuto ? ACGreen : ACBlueSoft);
+        stripe.backgroundColor = isDef ? ACGold : (isAuto ? ACGreen : ACBlue);
         stripe.layer.cornerRadius = 1.5;
         [c addSubview:stripe];
     }
@@ -203,7 +203,7 @@
         title:@"▶ 加载" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
             [weak loadScriptNamed:name]; done(YES);
         }];
-    load.backgroundColor = [UIColor colorWithRed:0.10 green:0.42 blue:0.85 alpha:1];
+    load.backgroundColor = ACThemeText;
     [items addObject:load];
 
     UIContextualAction *def = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
@@ -259,7 +259,7 @@
         title:@"▶ 快速加载" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
             [weak loadScriptNamed:name]; done(YES);
         }];
-    load.backgroundColor = [UIColor colorWithRed:0.10 green:0.42 blue:0.85 alpha:1];
+    load.backgroundColor = ACThemeText;
     UISwipeActionsConfiguration *cfg =
         [UISwipeActionsConfiguration configurationWithActions:@[load]];
     cfg.performsFirstActionWithFullSwipe = YES;   // 右滑到底=直接加载，安全操作
