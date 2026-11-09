@@ -50,6 +50,125 @@ static CGImageRef ACPreparedCGImage(CGImageRef src, BOOL upscaleSmall) CF_RETURN
     return out ?: (CGImageRef)CFRetain(src);
 }
 
+// 缩到 64×64 快速估平均亮度。真机 A/B：米家（识别成功）亮度均值 171，
+// 另一个 App（中文 0 行）只有 45 —— 暗底 / 低对比度 / 艺术字是重点嫌疑。
+static CGFloat ACMeanLuma(CGImageRef src) {
+    if (!src) return 255;
+    const size_t W = 64, H = 64;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(NULL, W, H, 8, 0, cs,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return 255;
+    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)W, (CGFloat)H), src);
+    uint8_t *px = (uint8_t *)CGBitmapContextGetData(ctx);
+    CGFloat mean = 255;
+    if (px) {
+        size_t st = CGBitmapContextGetBytesPerRow(ctx);
+        double sum = 0;
+        for (size_t y = 0; y < H; y++) {
+            uint8_t *row = px + y * st;
+            for (size_t x = 0; x < W; x++) {
+                uint8_t *p = row + x * 4;
+                sum += ((NSUInteger)p[0] * 77 + (NSUInteger)p[1] * 150 + (NSUInteger)p[2] * 29) >> 8;
+            }
+        }
+        mean = (CGFloat)(sum / (double)(W * H));
+    }
+    CGContextRelease(ctx);
+    return mean;
+}
+
+// 暗画面预处理，额外生成两份 OCR 输入：
+//   mode 1 = 灰度 + 2%/98% 分位对比度拉伸 + 暗图 gamma 提亮
+//   mode 2 = Otsu 自适应二值，暗底亮字自动反色成「白底黑字」
+// 纯 CoreGraphics 逐像素实现，不引入 CoreImage / OpenCV，避免新依赖与 CI 签名问题。
+static CGImageRef ACEnhancedCGImage(CGImageRef src, NSInteger mode) CF_RETURNS_RETAINED {
+    if (!src) return NULL;
+    size_t W = CGImageGetWidth(src), H = CGImageGetHeight(src);
+    if (!W || !H) return NULL;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(NULL, W, H, 8, 0, cs,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return (CGImageRef)CFRetain(src);
+    CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
+    CGContextFillRect(ctx, CGRectMake(0, 0, (CGFloat)W, (CGFloat)H));
+    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)W, (CGFloat)H), src);
+    uint8_t *px = (uint8_t *)CGBitmapContextGetData(ctx);
+    size_t stride = CGBitmapContextGetBytesPerRow(ctx);
+    if (!px) { CGContextRelease(ctx); return (CGImageRef)CFRetain(src); }
+    uint32_t hist[256] = {0};
+    double sum = 0;
+    size_t n = W * H;
+    for (size_t y = 0; y < H; y++) {
+        uint8_t *row = px + y * stride;
+        for (size_t x = 0; x < W; x++) {
+            uint8_t *p = row + x * 4;
+            uint8_t v = (uint8_t)(((NSUInteger)p[0] * 77 + (NSUInteger)p[1] * 150
+                                  + (NSUInteger)p[2] * 29) >> 8);
+            p[0] = p[1] = p[2] = v;      // 原地灰度化，第二遍直接读 p[0]
+            hist[v]++; sum += v;
+        }
+    }
+    CGFloat mean = (CGFloat)(sum / (double)n);
+    uint8_t lut[256];
+    int thr = 128;
+    BOOL darkBg = NO;
+    if (mode == 1) {
+        size_t acc = 0, cutLo = (size_t)(n * 0.02), cutHi = (size_t)(n * 0.98);
+        int lo = 0, hi = 255; BOOL gotLo = NO;
+        for (int v = 0; v < 256; v++) {
+            acc += hist[v];
+            if (!gotLo && acc >= cutLo) { lo = v; gotLo = YES; }
+            if (acc >= cutHi) { hi = v; break; }
+        }
+        if (hi <= lo) { lo = 0; hi = 255; }
+        double scale = 255.0 / (double)(hi - lo);
+        for (int v = 0; v < 256; v++) {
+            double t = (v - lo) * scale;
+            if (t < 0) t = 0;
+            if (t > 255) t = 255;
+            if (mean < 100) t = 255.0 * pow(t / 255.0, 0.72);
+            lut[v] = (uint8_t)t;
+        }
+    } else {
+        double sumAll = 0;
+        for (int v = 0; v < 256; v++) sumAll += (double)v * hist[v];
+        double wB = 0, sumB = 0, best = -1;
+        for (int v = 0; v < 256; v++) {
+            wB += hist[v];
+            if (!wB) continue;
+            double wF = (double)n - wB;
+            if (wF <= 0) break;
+            sumB += (double)v * hist[v];
+            double mB = sumB / wB, mF = (sumAll - sumB) / wF;
+            double between = wB * wF * (mB - mF) * (mB - mF);
+            if (between > best) { best = between; thr = v; }
+        }
+        size_t dark = 0;
+        for (int v = 0; v < thr; v++) dark += hist[v];
+        darkBg = (dark > n / 2);      // 暗底亮字 → 反色成白底黑字
+    }
+    for (size_t y = 0; y < H; y++) {
+        uint8_t *row = px + y * stride;
+        for (size_t x = 0; x < W; x++) {
+            uint8_t *p = row + x * 4;
+            uint8_t v = p[0], o;
+            if (mode == 1) {
+                o = lut[v];
+            } else {
+                uint8_t bw = (v < thr) ? 0 : 255;
+                o = darkBg ? (uint8_t)(255 - bw) : bw;
+            }
+            p[0] = p[1] = p[2] = o;
+        }
+    }
+    CGImageRef out = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    return out ?: (CGImageRef)CFRetain(src);
+}
+
 // regions 是屏幕点坐标(pt)，截图 CGImage 是物理像素(3x)。取所有区域的并集裁出来，
 // outPt 回传裁剪区在屏幕 pt 里的矩形，供后面把 Vision 的归一化 boundingBox
 // 换算回全屏坐标 —— 不换算的话「认到就点」会点到裁剪图的相对位置。
@@ -444,6 +563,21 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
     CGImageRef inCrop = cropped ? ACPreparedCGImage(cropRaw, YES) : NULL;
     if (cropRaw) CGImageRelease(cropRaw);
     if (!inFull) inFull = (CGImageRef)CFRetain(rawCG);
+
+    // 只有暗画面才生成预处理图（真机失败案例亮度均值 45，成功案例 171）。
+    // 亮画面不生成，避免自动停止监视器每 1.2s 白跑两次逐像素处理。
+    CGFloat meanLuma = ACMeanLuma(inFull);
+    CGImageRef inEnh = NULL, inBin = NULL;
+    if (meanLuma < 100) {
+        inEnh = ACEnhancedCGImage(inFull, 1);
+        inBin = ACEnhancedCGImage(inFull, 2);
+    }
+    // 元信息只存整数索引，CGImageRef 由 block 内按索引取局部变量，避免 CF 指针装箱的 ARC 桥接问题
+    NSMutableArray<NSDictionary *> *inputs = [NSMutableArray array];
+    if (inCrop) [inputs addObject:@{@"idx":@0, @"tag":@"裁剪",     @"key":@"crop", @"crop":@YES}];
+    [inputs addObject:             @{@"idx":@1, @"tag":@"全屏",     @"key":@"full", @"crop":@NO}];
+    if (inEnh) [inputs addObject:@{@"idx":@2, @"tag":@"全屏增强", @"key":@"enh",  @"crop":@NO}];
+    if (inBin) [inputs addObject:@{@"idx":@3, @"tag":@"全屏二值", @"key":@"bin",  @"crop":@NO}];
     double conf = MIN(MAX(minConfidence, 0.0), 0.30);
 
     BOOL needChinese = NO;
@@ -495,16 +629,19 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
         NSString *firstErr = nil;
         BOOL stopped = NO;
         BOOL ranFull = NO;
-        // 第 1 轮：框选裁剪图（尊重用户意图）；认不到中文自动进入第 2 轮全屏图。
-        // 全局按「中文行数×100+总行数」选最优，坐标按选中那份输入换算回全屏。
-        NSInteger passes = inCrop ? 2 : 1;
-        for (NSInteger pass = 0; pass < passes && !stopped; pass++) {
-            BOOL isCrop = (pass == 0 && inCrop != NULL);
+        NSMutableArray<NSString *> *perInput = [NSMutableArray array];
+        // 输入顺序：框选裁剪 → 全屏 → 全屏增强 → 全屏二值。
+        // 任一份认到中文就停；全局按「中文行数×100+总行数」选最优，
+        // 坐标按选中那份输入换算回全屏，这样「哪份输入有效」在诊断里一目了然。
+        for (NSDictionary *in in inputs) {
+            if (stopped) break;
+            NSInteger ii = [in[@"idx"] integerValue];
+            CGImageRef cur = (ii == 0) ? inCrop : (ii == 1) ? inFull : (ii == 2) ? inEnh : inBin;
+            CGRect curPt = (ii == 0) ? cropPt : fullPt;
+            NSString *tag = in[@"tag"], *key = in[@"key"];
+            BOOL isCrop = [in[@"crop"] boolValue];
             if (!isCrop) ranFull = YES;
-            CGImageRef cur = isCrop ? inCrop : inFull;
-            CGRect curPt = isCrop ? cropPt : fullPt;
-            NSString *tag = isCrop ? @"裁剪" : @"全屏";
-            NSString *key = isCrop ? @"crop" : @"full";
+            NSUInteger inBestZh = 0, inBestLines = 0;
             for (NSDictionary *m in orderedModes(key)) {
                 VNRecognizeTextRequest *r = ACMakeOCRRequest([m[@"acc"] boolValue],
                                                             [m[@"corr"] boolValue],
@@ -529,6 +666,9 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
                     bestName = m[@"name"]; bestZh = zh;
                     bestCG = cur; bestPt = curPt; bestIsCrop = isCrop;
                 }
+                if (zh > inBestZh || (zh == inBestZh && res.count > inBestLines)) {
+                    inBestZh = zh; inBestLines = res.count;
+                }
                 // 认到中文（或关键词本就不含中文）才停；否则继续下一档、下一份输入
                 if (res.count > 0 && (!needChinese || zh > 0)) {
                     prefs[key] = m[@"name"];
@@ -536,6 +676,8 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
                     break;
                 }
             }
+            [perInput addObject:[NSString stringWithFormat:@"%@ 中文%lu/共%lu行",
+                tag, (unsigned long)inBestZh, (unsigned long)inBestLines]];
         }
 
         NSString *inputDesc = bestIsCrop
@@ -549,9 +691,12 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
         if (cropped) {
             [diag appendString:ranFull
                 ? (bestIsCrop ? @" · 已加跑全屏兜底，仍以框选裁剪结果最优"
-                              : @" · 全屏兜底生效（结果来自全屏输入）")
+                              : @" · 兜底生效（结果来自全屏类输入）")
                 : @" · 框选裁剪首轮即命中，未跑全屏"];
         }
+        [diag appendFormat:@" · 亮度均值 %.0f", meanLuma];
+        if (inEnh) [diag appendString:@" · 已生成暗画面增强 / 二值图"];
+        [diag appendFormat:@" · 各输入：%@", [perInput componentsJoinedByString:@" / "]];
         if (needChinese && best && bestZh == 0) {
             // v17 曾写成「本机中文 OCR 模型不可用」，v18 被另一 App 的全屏识别结果证伪，
             // 不再把单画面失败泛化成设备能力结论。
@@ -615,11 +760,17 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
             (unsigned long)lines.count, (unsigned long)bestZh];
         // 预览图必须是「最终选中」的那份输入，否则用户看的是没起作用的裁剪图
         UIImage *ocrUIImage = [UIImage imageWithCGImage:bestCG];
+        UIImage *enhImg = inEnh ? [UIImage imageWithCGImage:inEnh] : nil;
+        UIImage *binImg = inBin ? [UIImage imageWithCGImage:inBin] : nil;
         if (inCrop) CGImageRelease(inCrop);
+        if (inEnh) CGImageRelease(inEnh);
+        if (inBin) CGImageRelease(inBin);
         CGImageRelease(inFull);
         dispatch_async(dispatch_get_main_queue(), ^{
             self.lastOCRInfo = info;
             self.lastOCRImage = ocrUIImage;
+            self.lastEnhancedImage = enhImg;
+            self.lastBinaryImage = binImg;
             if (completion) completion(hits, lines, errText);
         });
     });

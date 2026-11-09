@@ -1849,6 +1849,8 @@ static NSArray *ACColorsFromString(NSString *s) {
         if (lum > 0 && lum < 80)
             [m appendString:@"\n本次画面偏暗（亮度均值 < 80）：暗底 / 艺术字会明显拉低中文识别率。"];
     }
+    if ([ACRecognition shared].lastEnhancedImage)
+        [m appendString:@"\n暗画面已自动做增强 / 二值化，在「查看本次截图」里可对照处理前后。"];
 
     UIAlertController *r = [UIAlertController alertControllerWithTitle:@"识字测试结果"
         message:m preferredStyle:UIAlertControllerStyleAlert];
@@ -1870,15 +1872,25 @@ static NSArray *ACColorsFromString(NSString *s) {
             if (ocr) {
                 [imgs addObject:ocr];
                 [titles addObject:[NSString stringWithFormat:
-                    @"实际送给 OCR 的图 %.0f×%.0f px（框选区裁剪放大后）",
+                    @"最终选中的 OCR 输入图 %.0f×%.0f px（裁剪 / 全屏 / 增强 / 二值之一）",
                     ocr.size.width, ocr.size.height]];
+            }
+            UIImage *enh = [ACRecognition shared].lastEnhancedImage;
+            UIImage *bin = [ACRecognition shared].lastBinaryImage;
+            if (enh) {
+                [imgs addObject:enh];
+                [titles addObject:@"暗画面增强图：灰度 + 对比度拉伸 + 提亮"];
+            }
+            if (bin) {
+                [imgs addObject:bin];
+                [titles addObject:@"暗画面二值图：Otsu 自适应阈值，暗底自动反色成白底黑字"];
             }
             if (!imgs.count) {
                 [[ACFloatingPanel shared] flashToast:@"没有可用的截图"];
                 return;
             }
             [weak showImagePreview:imgs titles:titles
-                heading:@"对照看：全屏画面 / OCR 真正看到的那一块"
+                heading:@"对照看：全屏画面 / OCR 实际输入 / 预处理结果"
                 onClose:^{ [weak showOCRResult:hits lines:lines error:err action:a index:idx]; }];
         }]];
     [r addAction:[UIAlertAction actionWithTitle:@"返回编辑" style:UIAlertActionStyleDefault

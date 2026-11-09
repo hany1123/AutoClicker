@@ -26,6 +26,9 @@
 @property (nonatomic, copy)   NSString *lastOCRInfo;
 // 真正送给 Vision 的那张图（框选区域裁剪 + 放大后），识字测试里可直接对照
 @property (nonatomic, strong) UIImage *lastOCRImage;
+// 暗画面自动生成的两张预处理图，识字测试预览里可与原图对照
+@property (nonatomic, strong) UIImage *lastEnhancedImage;
+@property (nonatomic, strong) UIImage *lastBinaryImage;
 
 - (UIImage *)screenshot;
 - (UIColor *)colorAtPoint:(CGPoint)point image:(UIImage *)image;
