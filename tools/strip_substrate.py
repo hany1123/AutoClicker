@@ -74,7 +74,7 @@ def thin_kind(raw4):
     return None, None
 
 
-def process_thin(buf, off, label, do_write):
+def process_thin(buf, off, label, do_write, id_name=None):
     """处理一个 thin Mach-O slice，返回 (依赖清单, 替换数)。"""
     endian, is64 = thin_kind(bytes(buf[off:off + 4]))
     if endian is None:
@@ -112,8 +112,11 @@ def process_thin(buf, off, label, do_write):
                 replacement = None
 
                 if cmd == LC_ID_DYLIB and any(m in low for m in ID_PATH_MARKERS):
-                    # install name：越狱 tweak 路径 -> 正常的 @rpath 形式
-                    base = name.split(b"/")[-1] or b"ACEntry.dylib"
+                    # install name：越狱 tweak 路径 -> 正常的 @rpath 形式。
+                    # --id-name 指定时用指定 basename（配合带版本号的交付文件名，
+                    # 让 ID 与文件名一致且不含旧工程前缀），否则沿用原 ID 的 basename
+                    base = (id_name.encode("utf-8") if id_name
+                            else (name.split(b"/")[-1] or b"ACEntry.dylib"))
                     replacement = b"@rpath/" + base + b"\x00"
                 elif cmd != LC_ID_DYLIB and b"substrate" in low:
                     # 依赖：换成无害系统库，保持 ordinal 不变
@@ -162,6 +165,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("path")
     ap.add_argument("-o", "--output", default=None)
+    ap.add_argument("--id-name", default=None,
+                    help="install name 的 basename；默认沿用原 ID 的 basename")
     ap.add_argument("--report", action="store_true", help="只读，列出依赖不修改")
     args = ap.parse_args()
 
@@ -189,7 +194,7 @@ def main():
 
     all_deps, total = [], 0
     for lbl, off in targets:
-        deps, n = process_thin(buf, off, lbl, not args.report)
+        deps, n = process_thin(buf, off, lbl, not args.report, args.id_name)
         all_deps.extend(deps)
         total += n
 

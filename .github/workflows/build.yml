@@ -54,10 +54,11 @@ jobs:
       - name: 编译空探针（纯系统库，无 hook / 无 UI）
         run: |
           set -e
+          V=$(cat VERSION | tr -d '[:space:]')
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           xcrun --sdk iphoneos clang -arch arm64 -isysroot "$SDK" \
             -mios-version-min=13.0 -dynamiclib -fobjc-arc -O2 \
-            -install_name "@rpath/ACProbe.dylib" \
+            -install_name "@rpath/AutoClicker_Probe_${V}.dylib" \
             -o out/ACProbe_raw.dylib probe/ACProbe.m -framework Foundation
           ls -l out/ACProbe_raw.dylib
 
@@ -74,9 +75,9 @@ jobs:
           echo "================ 依赖清理 ================"
           # strip_substrate.py 用输出文件 basename 重写 LC_ID_DYLIB，
           # 所以最终文件名（无 LBB5 + 带版本号）会直接写进 install name
-          python3 tools/strip_substrate.py out/AC_Full_raw.dylib    -o "$FULL"
-          python3 tools/strip_substrate.py out/AC_NoHooks_raw.dylib -o "$NOHOOK"
-          python3 tools/strip_substrate.py out/ACProbe_raw.dylib    -o "$PROBE"
+          python3 tools/strip_substrate.py out/AC_Full_raw.dylib    -o "$FULL"   --id-name "AutoClicker_${V}.dylib"
+          python3 tools/strip_substrate.py out/AC_NoHooks_raw.dylib -o "$NOHOOK" --id-name "AutoClicker_NoHooks_${V}.dylib"
+          python3 tools/strip_substrate.py out/ACProbe_raw.dylib    -o "$PROBE"  --id-name "AutoClicker_Probe_${V}.dylib"
           echo "================ 重签 ================"
           for f in "$FULL" "$NOHOOK" "$PROBE"; do
             ldid -S "$f"
