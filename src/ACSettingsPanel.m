@@ -337,7 +337,7 @@ static char kACFieldKey;
     }];
 
     [self section:@"②  整体执行设置"];
-    [self inputRow:@"整体执行次数（0=无限循环）"
+    [self inputRow:@"循环执行多少轮后结束（0=无限）"
              value:[NSString stringWithFormat:@"%ld", (long)c.overallRepeat]
        placeholder:@"0" key:@"overall"];
     [self inputRow:@"每轮间隔（毫秒，点击频率）"
@@ -358,7 +358,7 @@ static char kACFieldKey;
     faultTip.numberOfLines = 0;
     faultTip.font = [UIFont systemFontOfSize:11];
     faultTip.textColor = ACPanelMuted;
-    faultTip.text = @"某个动作没识别到 / 报错时：自动重试 N 次 → 仍失败就跳过它，继续执行后面的动作 → 下一轮从头再来。整轮异常也会被隔离，脚本不会因此停掉。";
+    faultTip.text = @"单动作没命中 / 报错：先重试，仍失败就跳过继续，下一轮从头再来，不会停掉整个脚本。循环轮数在上方设置，也可用自动停止关键词 / 定时停止结束。";
     [_scroll addSubview:faultTip];
     _y += 58;
     [self inputRow:@"失败自动重试次数（0~10）"

@@ -25,9 +25,9 @@ static double ACSim(double v, double def) {
 // 输入框左侧固定标签：有值时 placeholder 会消失，必须给每个框一个看得懂的名字
 static NSString *ACShortLabel(NSString *label) {
     if ([label hasPrefix:@"要识别的文字"])        return @"要找的文字";
-    if ([label hasPrefix:@"命中后点击"])          return @"认到就点1/0";
-    if ([label hasPrefix:@"精确模式"])            return @"中文精确1/0";
-    if ([label hasPrefix:@"相似度"])              return @"置信度0~1";
+    if ([label hasPrefix:@"命中后点击"])          return @"认到就点";
+    if ([label hasPrefix:@"精确模式"])            return @"中文精确";
+    if ([label hasPrefix:@"相似度"])              return @"置信度";
     if ([label hasPrefix:@"执行次数"])            return @"执行次数";
     if ([label hasPrefix:@"每次动作等待"])        return @"间隔ms";
     if ([label hasPrefix:@"坐标X"])               return @"X";
@@ -59,6 +59,16 @@ static NSString *ACShortLabel(NSString *label) {
     void (^_pickRectCallback)(CGRect r);   // 手机端框选识图模板
     CGPoint   _rectStart;
     UIView   *_rectBox;
+    // 框选区域预览窗（对齐原版：先看图、可拖动调整、再取消/确定）
+    UIView      *_rectTip;
+    UIView      *_rectPreview;
+    UIImageView *_rectPreviewImage;
+    UILabel     *_rectSizeLabel;
+    CGRect       _rectFinal;
+    CGRect       _rectBoxDragFrame;
+    UIPanGestureRecognizer   *_rectPan;
+    UIPinchGestureRecognizer *_rectPinch;
+    BOOL         _rectPreviewTop;
     UIWindow  *_recordWindow;
     ACAction  *_recordingAction;
     // 长按拖动排序
@@ -95,6 +105,15 @@ static NSString *ACShortLabel(NSString *label) {
 - (void)showOCRResult:(NSArray<ACHit *> *)hits lines:(NSArray<NSString *> *)lines
                 error:(NSString *)err action:(ACAction *)a index:(NSInteger)idx;
 - (void)pickRect:(void (^)(CGRect r))cb;
+- (void)showRectPreview:(CGRect)r;
+- (void)refreshRectPreview;
+- (void)cleanupRectPicker;
+- (void)rectPreviewConfirm;
+- (void)rectPreviewCancel;
+- (void)rectPreviewMovePanel;
+- (void)rectPreviewPanned:(UIPanGestureRecognizer *)g;
+- (void)rectBoxPanned:(UIPanGestureRecognizer *)g;
+- (void)rectBoxPinched:(UIPinchGestureRecognizer *)g;
 - (void)captureColorAt:(CGPoint)p forAction:(ACAction *)a index:(NSInteger)idx;
 - (void)captureTemplateInRect:(CGRect)r forAction:(ACAction *)a index:(NSInteger)idx;
 - (void)reopenEditorForAction:(ACAction *)a index:(NSInteger)idx host:(UIWindow *)host;
@@ -610,67 +629,55 @@ static UIView *ACAccessoryView(void) {
 #pragma mark - 通用编辑弹窗
 
 // pairs: @[@[label, value], ...]；onSave 收到输入值数组
+// 视觉约定（对齐原版）：说明文字不进弹窗；字段名放在白框外的左侧标签，
+// 白框里只放真正要填写 / 已填写的值。
+#define kACTagW 72.0
 - (void)runEditor:(NSString *)title
            fields:(NSArray *)pairs
            onSave:(void (^)(NSArray<NSString *> *vals))onSave
             extra:(void (^)(UIAlertController *ac))extraBlock {
-    // 识字动作单独给一份说明；六个框的完整版和旧版四框分别对应，别对不上号
-    NSArray *firstPair = pairs.count ? pairs.firstObject : nil;
-    NSString *firstLabel = firstPair.count ? [firstPair[0] description] : @"";
-    BOOL isFindText  = [firstLabel hasPrefix:@"要识别的文字"];
-    BOOL isFindImage = [firstLabel hasPrefix:@"识别区域"];
-    BOOL isFindColor = [firstLabel hasPrefix:@"识色坐标"];
-    NSString *msg;
-    if (isFindText && pairs.count >= 6) {
-        msg = @"每个框左边蓝色的字就是它的名字。\n"
-              @"① 支持 * 通配（解锁第*天 = 1~30 天）\n"
-              @"③ 中文务必填 1；④ 建议 0.30，别填 0.80\n"
-              @"⑥ 数字越小点得越快\n"
-              @"下方可设「识别成功后动作」，认到文字后接着执行下一步。";
-    } else if (isFindText) {
-        msg = @"① 要找的文字(*通配) ② 认到就点1/0\n"
-              @"③ 中文填1 ④ 间隔ms\n"
-              @"每个框左边蓝色的字就是它的名字。";
-    } else if (isFindImage) {
-        msg = @"点下方「屏幕框选图案做模板」即可在手机上做模板，不用电脑。\n"
-              @"框选时请带上文字/边框，别只框一块纯色。\n"
-              @"② 相似度建议 0.70~0.80；先用「识图测试」看最佳分数。\n"
-              @"① 识别区域留空 = 全屏查找（图案位置变了也能找到）。\n"
-              @"下方可「查看识别图片」放大对照，也可设「识别成功后动作」。";
-    } else if (isFindColor) {
-        msg = @"点下方「屏幕取色」自动填坐标 + 真实颜色。\n"
-              @"② 颜色是 6 位十六进制，不带 #。\n"
-              @"③ 相似度越高越严格，建议 0.75。\n"
-              @"可先用「识色测试」看当前屏幕每个点的实际颜色。\n"
-              @"下方可设「识别成功后动作」，认到颜色后接着执行下一步。";
-    } else {
-        msg = [NSString stringWithFormat:@"每个框左边蓝色的字就是它的名字。\n"
-               @"坐标单位是点(pt)不是像素（像素÷3）。本机范围 0~%.0f, 0~%.0f",
-               [UIScreen mainScreen].bounds.size.width, [UIScreen mainScreen].bounds.size.height];
-    }
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:title
-        message:msg preferredStyle:UIAlertControllerStyleAlert];
+        message:nil preferredStyle:UIAlertControllerStyleAlert];
     NSArray<NSString *> *marks = @[@"①", @"②", @"③", @"④", @"⑤", @"⑥",
                                    @"⑦", @"⑧", @"⑨", @"⑩"];
     __block NSInteger no = 0;
     for (NSArray *p in pairs) {
         NSInteger n = no++;
         [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-            tf.placeholder = p[0];
+            tf.borderStyle = UITextBorderStyleNone;
+            tf.backgroundColor = [UIColor clearColor];
+            tf.placeholder = nil;                 // 框内不再出现说明性文字
             tf.text = p[1];
-            tf.textColor = [UIColor colorWithWhite:0.13 alpha:1];   // 写死深色，暗色模式宿主里也可见
-            tf.backgroundColor = [UIColor whiteColor];               // 写死白底，防暗色模式白底白字
-            tf.font = [UIFont systemFontOfSize:12];
+            tf.textColor = ACInk;                 // 白框内写死深色字
+            tf.font = [UIFont systemFontOfSize:13];
             tf.clearButtonMode = UITextFieldViewModeWhileEditing;
-            // 固定可见的左侧标签：不能只靠 placeholder，一旦框里有值 placeholder 就没了
-            UILabel *tag = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 84, 26)];
+            tf.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
+
+            // 白底只覆盖右侧「值」区域：左半段透明，标签就落在白框外面
+            CGRect bf = tf.bounds;
+            if (bf.size.width < 120) bf.size.width = 238;   // 配置时系统还没布局
+            UIView *box = [[UIView alloc] initWithFrame:
+                CGRectMake(kACTagW - 4, 0, bf.size.width - (kACTagW - 4), bf.size.height ?: 30)];
+            box.backgroundColor = [UIColor whiteColor];
+            box.layer.cornerRadius = 5;
+            box.layer.borderColor = [UIColor colorWithWhite:0.82 alpha:1].CGColor;
+            box.layer.borderWidth = 0.5;
+            box.clipsToBounds = YES;
+            box.userInteractionEnabled = NO;
+            box.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            [tf insertSubview:box atIndex:0];
+
+            // 框外标签：自适应文字色，亮色 / 暗色 alert 背景上都看得清
+            UILabel *tag = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, kACTagW, 30)];
             tag.text = [NSString stringWithFormat:@"%@ %@",
                         marks[MIN(n, 9)], ACShortLabel(p[0])];
-            tag.font = [UIFont boldSystemFontOfSize:10];
-            tag.textColor = ACThemeText;
-            tag.textAlignment = NSTextAlignmentRight;
+            tag.font = [UIFont boldSystemFontOfSize:11];
+            if (@available(iOS 13.0, *)) tag.textColor = [UIColor labelColor];
+            else tag.textColor = [UIColor whiteColor];
+            tag.textAlignment = NSTextAlignmentLeft;
             tag.adjustsFontSizeToFitWidth = YES;
-            tag.minimumScaleFactor = 0.7;
+            tag.minimumScaleFactor = 0.65;
+            tag.backgroundColor = [UIColor clearColor];
             tf.leftView = tag;
             tf.leftViewMode = UITextFieldViewModeAlways;
         }];
@@ -756,23 +763,24 @@ static UIView *ACAccessoryView(void) {
 }
 
 // 手机端框选一块屏幕区域（用于直接截模板图，不用再从电脑传 base64）
+// 松手后不直接保存，先弹「框选区域」预览窗：看图、拖矩形调整位置/大小，再取消或确定。
 - (void)pickRect:(void (^)(CGRect r))cb {
     if (_pickWindow) return;
     _host.hidden = YES;
     CGRect b = [UIScreen mainScreen].bounds;
     UIWindow *w = [[UIWindow alloc] initWithFrame:b];
     w.windowLevel = (_host ? _host.windowLevel : UIWindowLevelAlert) + 10;
-    w.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.25];
+    w.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.18];
     w.rootViewController = [[UIViewController alloc] init];
     w.hidden = NO;
-    w.accessibilityIdentifier = @"LBB5_AC_WINDOW";  // 取点/框选/录制条都不能被截进模板图或 OCR 图
+    w.accessibilityIdentifier = @"LBB5_AC_WINDOW";  // 该窗口被截图逻辑排除，不会混进模板图
     if (@available(iOS 13.0, *)) {
         for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
             if ([scene isKindOfClass:[UIWindowScene class]]) { w.windowScene = (UIWindowScene *)scene; break; }
         }
     }
     UILabel *tip = [[UILabel alloc] initWithFrame:CGRectMake(24, 70, b.size.width - 48, 44)];
-    tip.text = @"按住拖动，框选要识别的图案\n松手后自动截取成模板图";
+    tip.text = @"拖动框选要识别的图案\n松手后查看框选预览";
     tip.numberOfLines = 2;
     tip.textAlignment = NSTextAlignmentCenter;
     tip.textColor = [UIColor whiteColor];
@@ -782,20 +790,31 @@ static UIView *ACAccessoryView(void) {
     tip.clipsToBounds = YES;
     tip.userInteractionEnabled = NO;
     [w addSubview:tip];
+    _rectTip = tip;
 
     _rectBox = [[UIView alloc] initWithFrame:CGRectZero];
-    _rectBox.backgroundColor = [ACBlue colorWithAlphaComponent:0.35];
-    _rectBox.layer.borderColor = ACThemeText.CGColor;
+    _rectBox.backgroundColor = [ACBlue colorWithAlphaComponent:0.28];
+    _rectBox.layer.borderColor = ACBlue.CGColor;
     _rectBox.layer.borderWidth = 2;
     _rectBox.layer.cornerRadius = 6;
-    _rectBox.userInteractionEnabled = NO;
+    _rectBox.userInteractionEnabled = NO;   // 预览阶段才允许拖它
     [w addSubview:_rectBox];
 
-    [w.rootViewController.view addGestureRecognizer:
-        [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pickerPanned:)]];
+    UIPanGestureRecognizer *pan =
+        [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pickerPanned:)];
+    [w.rootViewController.view addGestureRecognizer:pan];
+    _rectPan = pan;
+    UIPanGestureRecognizer *drag =
+        [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(rectBoxPanned:)];
+    [_rectBox addGestureRecognizer:drag];
+    UIPinchGestureRecognizer *pinch =
+        [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(rectBoxPinched:)];
+    [_rectBox addGestureRecognizer:pinch];
+    _rectPinch = pinch;
     _pickWindow = w;
     _pickRectCallback = cb;
     _rectStart = CGPointZero;
+    _rectPreviewTop = YES;
 }
 
 - (void)pickerPanned:(UIPanGestureRecognizer *)g {
@@ -805,19 +824,212 @@ static UIView *ACAccessoryView(void) {
                           fabs(p.x - _rectStart.x), fabs(p.y - _rectStart.y));
     if (g.state == UIGestureRecognizerStateChanged) { _rectBox.frame = r; return; }
     if (g.state != UIGestureRecognizerStateEnded && g.state != UIGestureRecognizerStateCancelled) return;
-
-    UIWindow *w = _pickWindow;
-    _pickWindow = nil;
-    void (^cb)(CGRect) = _pickRectCallback;
-    _pickRectCallback = nil;
-    w.hidden = YES;
-    _rectBox = nil;
-    _host.hidden = NO;
-    if (g.state == UIGestureRecognizerStateEnded && r.size.width >= 12 && r.size.height >= 12 && cb) {
-        cb(r);
+    if (g.state == UIGestureRecognizerStateEnded && r.size.width >= 12 && r.size.height >= 12) {
+        [self showRectPreview:r];
     } else {
         [[ACFloatingPanel shared] flashToast:@"框选区域太小，请重新拖一次"];
     }
+}
+
+#pragma mark - 框选区域预览窗（对齐原版）
+
+- (void)showRectPreview:(CGRect)r {
+    _rectFinal = r;
+    _rectBox.frame = r;
+    _rectBox.userInteractionEnabled = YES;
+    _rectTip.hidden = YES;
+    _rectPan.enabled = NO;                       // 预览阶段用矩形自己的手势调整
+    _pickWindow.backgroundColor = [UIColor clearColor];   // 不压暗宿主画面，方便对照
+
+    CGRect b = [UIScreen mainScreen].bounds;
+    CGFloat pw = 216.0, ph = 268.0;
+    UIView *card = [[UIView alloc] initWithFrame:
+        CGRectMake(b.size.width - pw - 12, 60, pw, ph)];
+    card.backgroundColor = [UIColor colorWithWhite:0.16 alpha:0.97];
+    card.layer.cornerRadius = 12;
+    card.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.18].CGColor;
+    card.layer.borderWidth = 0.5;
+    card.clipsToBounds = YES;
+    card.tag = 88992;
+    card.accessibilityIdentifier = @"LBB5_AC_RECT_PREVIEW";
+
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(12, 8, pw - 24, 22)];
+    title.text = @"框选区域";
+    title.textColor = [UIColor whiteColor];
+    title.font = [UIFont boldSystemFontOfSize:15];
+    [card addSubview:title];
+
+    UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(12, 32, pw - 24, 20)];
+    sub.text = @"可拖动调整位置和大小";
+    sub.textColor = [UIColor colorWithWhite:0.82 alpha:1];
+    sub.font = [UIFont systemFontOfSize:10];
+    sub.textAlignment = NSTextAlignmentCenter;
+    sub.backgroundColor = [UIColor colorWithWhite:0.32 alpha:1];
+    sub.layer.cornerRadius = 8;
+    sub.clipsToBounds = YES;
+    [card addSubview:sub];
+
+    UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake(12, 58, pw - 24, 118)];
+    iv.contentMode = UIViewContentModeScaleAspectFit;
+    iv.backgroundColor = [UIColor colorWithRed:0.86 green:0.92 blue:0.97 alpha:1];
+    iv.layer.cornerRadius = 6;
+    iv.clipsToBounds = YES;
+    [card addSubview:iv];
+    _rectPreviewImage = iv;
+
+    UILabel *sz = [[UILabel alloc] initWithFrame:CGRectMake(12, 180, pw - 24, 14)];
+    sz.textColor = [UIColor colorWithWhite:0.72 alpha:1];
+    sz.font = [UIFont systemFontOfSize:10];
+    sz.textAlignment = NSTextAlignmentCenter;
+    [card addSubview:sz];
+    _rectSizeLabel = sz;
+
+    UIButton *move = [UIButton buttonWithType:UIButtonTypeSystem];
+    move.frame = CGRectMake(pw / 2 - 20, 198, 40, 26);
+    [move setTitle:@"↑" forState:UIControlStateNormal];
+    [move.titleLabel setFont:[UIFont boldSystemFontOfSize:16]];
+    [move setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    move.backgroundColor = [UIColor colorWithWhite:0.34 alpha:1];
+    move.layer.cornerRadius = 8;
+    move.accessibilityLabel = @"移动预览窗口";
+    [move addTarget:self action:@selector(rectPreviewMovePanel)
+        forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:move];
+
+    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
+    cancel.frame = CGRectMake(12, 230, (pw - 36) / 2, 30);
+    [cancel setTitle:@"取消" forState:UIControlStateNormal];
+    [cancel setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    cancel.backgroundColor = [UIColor colorWithWhite:0.38 alpha:1];
+    cancel.layer.cornerRadius = 8;
+    [cancel addTarget:self action:@selector(rectPreviewCancel)
+        forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:cancel];
+
+    UIButton *ok = [UIButton buttonWithType:UIButtonTypeSystem];
+    ok.frame = CGRectMake(24 + (pw - 36) / 2, 230, (pw - 36) / 2, 30);
+    [ok setTitle:@"确定" forState:UIControlStateNormal];
+    [ok setTitleColor:ACOnTheme forState:UIControlStateNormal];
+    ok.backgroundColor = ACBlue;
+    ok.layer.cornerRadius = 8;
+    [ok addTarget:self action:@selector(rectPreviewConfirm)
+        forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:ok];
+
+    UIPanGestureRecognizer *cardPan =
+        [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(rectPreviewPanned:)];
+    cardPan.cancelsTouchesInView = NO;          // 不吞掉取消/确定的点击
+    [card addGestureRecognizer:cardPan];
+
+    [_pickWindow addSubview:card];
+    _rectPreview = card;
+    [self refreshRectPreview];
+}
+
+// 预览图 = 与最终保存完全同一份裁图（同一个 templateBase64ForRect 再解码），所见即所得。
+- (void)refreshRectPreview {
+    if (!_rectPreview) return;
+    ACRecognition *rec = [ACRecognition shared];
+    UIImage *keepImg = rec.lastCaptureImage;
+    NSString *keepInfo = rec.lastCaptureInfo;
+    UIImage *shot = [rec screenshot];           // LBB5_AC_WINDOW 已被排除，图里不会带上浮层
+    NSString *b64 = [rec templateBase64ForRect:_rectFinal image:shot];
+    UIImage *crop = nil;
+    if (b64.length) {
+        NSData *d = [[NSData alloc] initWithBase64EncodedString:b64
+                                                       options:NSDataBase64DecodingIgnoreUnknownCharacters];
+        if (d) crop = [UIImage imageWithData:d];
+    }
+    rec.lastCaptureImage = keepImg;            // 别把识字诊断覆盖成框选截图
+    rec.lastCaptureInfo = keepInfo;
+    _rectPreviewImage.image = crop;
+    _rectSizeLabel.text = [NSString stringWithFormat:
+        @"%.0f × %.0f pt · %@", _rectFinal.size.width, _rectFinal.size.height,
+        crop ? @"确定后存为模板" : @"区域无效，请重新调整"];
+}
+
+- (void)rectBoxPanned:(UIPanGestureRecognizer *)g {
+    if (!_rectBox || !_pickWindow) return;
+    CGPoint t = [g translationInView:_pickWindow];
+    if (g.state == UIGestureRecognizerStateBegan) { _rectBoxDragFrame = _rectBox.frame; return; }
+    CGRect b = [UIScreen mainScreen].bounds;
+    if (g.state == UIGestureRecognizerStateChanged) {
+        CGRect f = _rectBoxDragFrame;
+        f.origin.x = MIN(MAX(0, f.origin.x + t.x), b.size.width - f.size.width);
+        f.origin.y = MIN(MAX(0, f.origin.y + t.y), b.size.height - f.size.height);
+        _rectBox.frame = f;
+        return;
+    }
+    if (g.state == UIGestureRecognizerStateEnded) {
+        _rectFinal = _rectBox.frame;
+        [self refreshRectPreview];
+    }
+}
+
+- (void)rectBoxPinched:(UIPinchGestureRecognizer *)g {
+    if (!_rectBox) return;
+    if (g.state == UIGestureRecognizerStateBegan) return;
+    CGRect b = [UIScreen mainScreen].bounds;
+    if (g.state == UIGestureRecognizerStateChanged) {
+        CGRect f = _rectFinal;
+        CGFloat nw = MIN(MAX(12, f.size.width * g.scale), b.size.width);
+        CGFloat nh = MIN(MAX(12, f.size.height * g.scale), b.size.height);
+        CGRect n = CGRectMake(f.origin.x + (f.size.width - nw) / 2,
+                              f.origin.y + (f.size.height - nh) / 2, nw, nh);
+        n.origin.x = MIN(MAX(0, n.origin.x), b.size.width - nw);
+        n.origin.y = MIN(MAX(0, n.origin.y), b.size.height - nh);
+        _rectBox.frame = n;
+        return;
+    }
+    if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
+        _rectFinal = _rectBox.frame;
+        [self refreshRectPreview];
+    }
+}
+
+- (void)rectPreviewPanned:(UIPanGestureRecognizer *)g {
+    UIView *v = _rectPreview;
+    if (!v) return;
+    CGPoint t = [g translationInView:_pickWindow];
+    [g setTranslation:CGPointZero inView:_pickWindow];
+    CGRect b = [UIScreen mainScreen].bounds;
+    CGRect f = v.frame;
+    f.origin.x = MIN(MAX(4, f.origin.x + t.x), b.size.width - f.size.width - 4);
+    f.origin.y = MIN(MAX(24, f.origin.y + t.y), b.size.height - f.size.height - 4);
+    v.frame = f;
+}
+
+- (void)rectPreviewMovePanel {
+    if (!_rectPreview) return;
+    CGRect b = [UIScreen mainScreen].bounds;
+    CGRect f = _rectPreview.frame;
+    f.origin.x = b.size.width - f.size.width - 12;
+    f.origin.y = _rectPreviewTop ? (b.size.height - f.size.height - 28) : 60;
+    [UIView animateWithDuration:0.2 animations:^{ _rectPreview.frame = f; }];
+    _rectPreviewTop = !_rectPreviewTop;
+}
+
+- (void)cleanupRectPicker {
+    [_rectPreview removeFromSuperview];
+    _rectPreview = nil; _rectPreviewImage = nil; _rectSizeLabel = nil;
+    UIWindow *w = _pickWindow;
+    _pickWindow = nil;
+    _pickRectCallback = nil;
+    _rectBox = nil; _rectTip = nil; _rectPan = nil; _rectPinch = nil;
+    w.hidden = YES;
+    _host.hidden = NO;
+}
+
+- (void)rectPreviewConfirm {
+    CGRect r = _rectFinal;
+    void (^cb)(CGRect) = _pickRectCallback;
+    [self cleanupRectPicker];
+    if (cb) cb(r);
+}
+
+- (void)rectPreviewCancel {
+    [self cleanupRectPicker];
+    [[ACFloatingPanel shared] flashToast:@"已取消框选，模板未改动"];
 }
 
 // 取色 / 截模板前把插件面板全部让开：遮罩、编辑窗、悬浮球都不能混进截图
