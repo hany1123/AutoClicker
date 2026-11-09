@@ -46,7 +46,7 @@ static BOOL ACIsSystemOverlayWindow(UIWindow *w) {
 static void ACCaptureSample(UIImage *img, double *meanOut, double *varOut) {
     *meanOut = 0; *varOut = 0;
     if (!img || !img.CGImage) return;
-    const size_t N = 32;
+    enum { N = 32 };   // 必须是编译期常量，const size_t 会变成 VLA（-Werror 下编译失败）
     uint8_t px[N * N] = {0};
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
     CGContextRef c = CGBitmapContextCreate(px, N, N, 8, N, cs, (CGBitmapInfo)kCGImageAlphaNone);
