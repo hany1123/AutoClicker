@@ -70,7 +70,7 @@
         [header addSubview:close];
 
         // 顶部工具栏：另存 / 导入 / 复制当前
-        NSArray *titles = @[@"＋ 另存当前", @"📋 粘贴导入", @"📤 复制当前"];
+        NSArray *titles = @[@"＋ 另存当前", @"粘贴导入", @"复制当前"];
         CGFloat bw = (w - 32) / 3;
         for (NSInteger i = 0; i < 3; i++) {
             UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -97,7 +97,7 @@
         _table.backgroundColor = [UIColor whiteColor];
         _table.layer.cornerRadius = 10;
         UILabel *swipeTip = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, w, 26)];
-        swipeTip.text = @"  👉 左滑：加载/默认/自启/改名/删除 · 右滑：快速加载 · 点条目：全部操作";
+        swipeTip.text = @"左滑：加载/默认/自启/改名/删除 · 右滑：快速加载 · 点条目：全部操作";
         swipeTip.font = [UIFont systemFontOfSize:10];
         swipeTip.textColor = ACThemeText;
         swipeTip.backgroundColor = ACBlueSoft;
@@ -147,7 +147,8 @@
         NSArray *acts = ACArr(raw, @"动作列表", @"actions");
         BOOL isAuto = [name isEqualToString:[ACConfig shared].autoStartScriptName];
         BOOL isDef  = [name isEqualToString:[ACConfig shared].defaultScriptName];
-        NSString *mark = isDef ? (isAuto ? @"⭐🚀" : @"⭐") : (isAuto ? @"🚀" : @"📄");
+        NSString *mark = isDef ? (isAuto ? @"[默认·自启]" : @"[默认]") :
+                                (isAuto ? @"[自启]" : @"");
         c.textLabel.text = [NSString stringWithFormat:@"%@ %@", mark, name];
         c.detailTextLabel.text = [NSString stringWithFormat:@"%lu 个动作 · 整体 %ld 次 · 每轮 %ldms · 停止词 %lu 个%@",
             (unsigned long)acts.count,
@@ -200,14 +201,14 @@
     NSMutableArray<UIContextualAction *> *items = [NSMutableArray array];
 
     UIContextualAction *load = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
-        title:@"▶ 加载" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+        title:@"加载" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
             [weak loadScriptNamed:name]; done(YES);
         }];
     load.backgroundColor = ACThemeText;
     [items addObject:load];
 
     UIContextualAction *def = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
-        title:isDef ? @"取消默认" : @"⭐ 默认"
+        title:isDef ? @"取消默认" : @"默认"
         handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
             ACConfig *cfg = [ACConfig shared];
             if (isDef) cfg.defaultScriptName = @"";
@@ -220,7 +221,7 @@
     [items addObject:def];
 
     UIContextualAction *autoA = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
-        title:@"🚀 自启" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+        title:@"自启" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
             [ACConfig shared].autoStartScriptName = name;
             [weak toast:[NSString stringWithFormat:@"自启脚本 → %@", name]];
             [weak reload];
@@ -230,7 +231,7 @@
     [items addObject:autoA];
 
     UIContextualAction *rename = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
-        title:@"✎ 改名" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+        title:@"改名" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
             done(YES);
             dispatch_async(dispatch_get_main_queue(), ^{ [weak askRenameScript:name]; });
         }];
@@ -238,7 +239,7 @@
     [items addObject:rename];
 
     UIContextualAction *del = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
-        title:@"🗑 删除" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+        title:@"删除" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
             done(YES);   // 带二次确认，防误删
             dispatch_async(dispatch_get_main_queue(), ^{ [weak askDeleteScript:name]; });
         }];
@@ -256,7 +257,7 @@
     NSString *name = _names[ip.row];
     __weak typeof(self) weak = self;
     UIContextualAction *load = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
-        title:@"▶ 快速加载" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+        title:@"快速加载" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
             [weak loadScriptNamed:name]; done(YES);
         }];
     load.backgroundColor = ACThemeText;
@@ -284,7 +285,7 @@
 - (void)askRenameScript:(NSString *)name {
     __weak typeof(self) weak = self;
     [self inputAlert:@"重命名脚本" message:name text:name placeholder:@"新名称"
-          okTitle:@"💾 保存" onOK:^(NSString *v) {
+          okTitle:@"保存" onOK:^(NSString *v) {
         NSString *nn = [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
         if (!nn.length) return;
         ACConfig *c = [ACConfig shared];
@@ -301,7 +302,7 @@
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"删除脚本"
         message:[NSString stringWithFormat:@"确定删除「%@」？删除后无法恢复。", name]
         preferredStyle:UIAlertControllerStyleAlert];
-    [ac addAction:[UIAlertAction actionWithTitle:@"🗑 确认删除" style:UIAlertActionStyleDestructive
+    [ac addAction:[UIAlertAction actionWithTitle:@"确认删除" style:UIAlertActionStyleDestructive
         handler:^(UIAlertAction *a) {
             ACConfig *c = [ACConfig shared];
             BOOL ok = [c deleteScript:name];
@@ -349,7 +350,7 @@
     __weak typeof(self) weak = self;
     [self inputAlert:@"另存当前配置为脚本" message:@"保存动作列表 + 整体次数 + 每轮间隔"
                 text:@"" placeholder:@"脚本名称，例如：每日签到"
-             okTitle:@"💾 保存" onOK:^(NSString *v) {
+             okTitle:@"保存" onOK:^(NSString *v) {
         NSString *name = [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
         if (!name.length) return;
         NSError *err = nil;
@@ -380,7 +381,7 @@
     NSString *pasted = [UIPasteboard generalPasteboard].string;
     [self inputAlert:@"从剪贴板导入脚本" message:@"把脚本 JSON 复制后粘贴到下面，保存为新脚本"
                 text:pasted.length > 2000 ? @"" : (pasted ?: @"")
-         placeholder:@"粘贴完整 JSON" okTitle:@"📥 导入并命名" onOK:^(NSString *v) {
+         placeholder:@"粘贴完整 JSON" okTitle:@"导入并命名" onOK:^(NSString *v) {
         NSString *json = [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (json.length < 10) json = [UIPasteboard generalPasteboard].string ?: @"";
         NSData *d = [json dataUsingEncoding:NSUTF8StringEncoding];
@@ -412,7 +413,7 @@
     __weak typeof(self) weak = self;
     ACConfig *c = [ACConfig shared];
 
-    [ac addAction:[UIAlertAction actionWithTitle:@"▶ 加载为当前配置" style:UIAlertActionStyleDefault
+    [ac addAction:[UIAlertAction actionWithTitle:@"加载为当前配置" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *a) {
             NSArray *list = [c loadScript:name error:nil];
             NSDictionary *raw = [c loadScriptRaw:name error:nil] ?: @{};
@@ -424,7 +425,7 @@
             } else [weak toast:@"读取失败"];
             [weak reload];
         }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"⭐ 设为默认配置（并载入为当前配置）" style:UIAlertActionStyleDefault
+    [ac addAction:[UIAlertAction actionWithTitle:@"设为默认配置（并载入为当前配置）" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *a) {
             c.defaultScriptName = name;
             [c loadScriptIntoCurrent:name];
@@ -437,16 +438,16 @@
             [weak toast:@"已取消默认配置"];
             [weak reload];
         }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"🚀 设为随启动自动执行脚本" style:UIAlertActionStyleDefault
+    [ac addAction:[UIAlertAction actionWithTitle:@"设为随启动自动执行脚本" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *a) {
             c.autoStartScriptName = name;
             [weak toast:[NSString stringWithFormat:@"自启脚本已设为「%@」", name]];
             [weak reload];
         }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"✎ 重命名" style:UIAlertActionStyleDefault
+    [ac addAction:[UIAlertAction actionWithTitle:@"重命名" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *a) {
             [weak inputAlert:@"重命名脚本" message:name text:name placeholder:@"新名称"
-                  okTitle:@"💾 保存" onOK:^(NSString *v) {
+                  okTitle:@"保存" onOK:^(NSString *v) {
                 NSString *nn = [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
                 if (!nn.length) return;
                 BOOL ok = [c renameScript:name to:nn];
@@ -456,7 +457,7 @@
                 [weak reload];
             }];
         }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"📤 复制该脚本 JSON" style:UIAlertActionStyleDefault
+    [ac addAction:[UIAlertAction actionWithTitle:@"复制该脚本 JSON" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *a) {
             NSDictionary *raw = [c loadScriptRaw:name error:nil];
             NSData *d = [NSJSONSerialization dataWithJSONObject:raw ?: @{}
@@ -465,7 +466,7 @@
                 [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @"";
             [weak toast:@"脚本 JSON 已复制"];
         }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"🗑 删除脚本" style:UIAlertActionStyleDestructive
+    [ac addAction:[UIAlertAction actionWithTitle:@"删除脚本" style:UIAlertActionStyleDestructive
         handler:^(UIAlertAction *a) {
             BOOL ok = [c deleteScript:name];
             if (ok && [c.autoStartScriptName isEqualToString:name]) c.autoStartScriptName = @"";

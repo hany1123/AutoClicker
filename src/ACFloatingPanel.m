@@ -177,7 +177,7 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
 
         self->_ball = [UIButton buttonWithType:UIButtonTypeCustom];
         self->_ball.frame = CGRectMake(bounds.size.width - 62, bounds.size.height * 0.35, 48, 48);
-        [self->_ball setTitle:@"▶" forState:UIControlStateNormal];
+        [self->_ball setTitle:@"" forState:UIControlStateNormal];
         [self->_ball.titleLabel setFont:[UIFont boldSystemFontOfSize:17]];
         [self->_ball addTarget:self action:@selector(ballTapped:) forControlEvents:UIControlEventTouchUpInside];
         UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(ballPanned:)];
@@ -270,7 +270,7 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         _ball.imageView.contentMode = UIViewContentModeScaleAspectFill;
     } else {
         [_ball setImage:nil forState:UIControlStateNormal];
-        [_ball setTitle:running ? @"■" : @"▶" forState:UIControlStateNormal];
+        [_ball setTitle:running ? @"■" : @"" forState:UIControlStateNormal];
     }
 }
 
@@ -362,8 +362,8 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
     _menu.hidden = YES;
     [_window addSubview:_menu];
 
-    NSArray *titles = @[@"▶  开始 / 停止执行", @"✎  编辑动作（加脚本）", @"⚡ 立即自动执行",
-                        @"✕  取消自动执行", @"⚙  设置", @"📂 脚本管理", @"🙈 隐藏悬浮球"];
+    NSArray *titles = @[@"开始 / 停止执行", @"编辑动作（加脚本）", @"立即自动执行",
+                        @"取消自动执行", @"设置", @"脚本管理", @"隐藏悬浮球"];
     for (NSInteger i = 0; i < (NSInteger)titles.count; i++) {
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
         b.frame = CGRectMake(12, 12 + i * 44, w - 24, 38);
@@ -571,7 +571,7 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         [self applyBallLook];   // 长条状态下不要被覆盖成 ▶/■
         if (self->_menuShown) {
             UIButton *b = [self->_menu viewWithTag:100];
-            [b setTitle:runner.running ? @"■  停止执行" : @"▶  开始执行" forState:UIControlStateNormal];
+            [b setTitle:runner.running ? @"■  停止执行" : @"开始执行" forState:UIControlStateNormal];
         }
     });
 }

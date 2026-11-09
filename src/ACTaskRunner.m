@@ -228,7 +228,7 @@
             // 整轮异常也隔离：不终止脚本，下一轮照常从头开始循环
             consecutiveCrashRounds++;
             ACLog(@"第 %ld 轮异常（%@）已隔离，继续下一轮", (long)_round, e.reason ?: e.name);
-            [self setHintOnMain:[NSString stringWithFormat:@"⚠ 第 %ld 轮异常已跳过，循环继续", (long)_round]];
+            [self setHintOnMain:[NSString stringWithFormat:@"第 %ld 轮异常已跳过，循环继续", (long)_round]];
             if (consecutiveCrashRounds >= 20) { ACLog(@"连续 20 轮异常，强制停止避免空转"); break; }
         }
         if (_stopRequested) break;
@@ -256,10 +256,25 @@
     return !_stopRequested;
 }
 
+// 防环：识别成功动作可以层层嵌套，外部导入的脚本可能把某个动作塞回自己的
+// successActions（原版用「动作:包含动作:」防环）。执行栈里出现同一个对象就跳过。
+static NSMutableArray<NSValue *> *gACActiveActions = nil;
+static BOOL ACMarkActionActive(ACAction *a) {
+    if (!gACActiveActions) gACActiveActions = [NSMutableArray array];
+    NSValue *p = [NSValue valueWithPointer:(__bridge const void *)a];
+    if ([gACActiveActions containsObject:p]) return NO;
+    [gACActiveActions addObject:p];
+    return YES;
+}
+static void ACUnmarkActionActive(ACAction *a) {
+    [gACActiveActions removeObject:[NSValue valueWithPointer:(__bridge const void *)a]];
+}
+
 // 动作循环：单个动作失败时自动重试 N 次；仍失败就跳过它继续后面的动作，
 // 下一轮再从头来。任何异常都在这里被隔离，绝不会因为一个动作拖垮整个脚本。
 - (void)runActions:(NSArray<ACAction *> *)actions depth:(NSInteger)depth {
-    if (depth > 4) { ACLog(@"嵌套层级过深，已截断"); return; }
+    // 对齐原版「执行动作列表:深度:」的反汇编上限 20 层（原来只有 4 层，深层子动作会被截断）
+    if (depth > 20) { ACLog(@"子动作嵌套超过 20 层，已截断"); return; }
     ACConfig *cfg = [ACConfig shared];
     for (ACAction *a in actions) {
         if (_stopRequested) return;
@@ -272,7 +287,15 @@
                            ? 1 + MIN(cfg.actionRetryCount, 10) : 1;
         BOOL ok = NO;
         for (NSInteger t = 1; t <= attempts && !_stopRequested; t++) {
-            @try { ok = [self runAction:a depth:depth]; }
+            @try {
+                if (!ACMarkActionActive(a)) {
+                    ACLog(@"检测到动作循环引用，已跳过：%@", label);
+                    ok = YES;      // 当作跳过成功，别触发「失败重试/停止脚本」
+                    break;
+                }
+                @try { ok = [self runAction:a depth:depth]; }
+                @finally { ACUnmarkActionActive(a); }
+            }
             @catch (NSException *e) {
                 ok = NO;
                 ACLog(@"动作「%@」第 %ld 次异常 %@ → 已捕获，不外抛",
@@ -282,7 +305,7 @@
             if (t < attempts) {
                 ACLog(@"动作「%@」第 %ld/%ld 次未成功，%ldms 后自动重试",
                       label, (long)t, (long)attempts, (long)cfg.actionRetryIntervalMs);
-                [self setHintOnMain:[NSString stringWithFormat:@"↻「%@」重试 %ld/%ld",
+                [self setHintOnMain:[NSString stringWithFormat:@"「%@」重试 %ld/%ld",
                                      label, (long)(t + 1), (long)attempts]];
                 if (![self cancellableWaitMs:MAX(50, cfg.actionRetryIntervalMs)]) return;
             }
@@ -309,12 +332,12 @@
     NSString *label = a.note.length ? a.note : ACActionTypeName(a.type);
     ACLog(@"动作「%@」%@ → 跳过该动作，脚本继续（累计 %ld 次）",
           label, reason, (long)self.failedActionCount);
-    [self setHintOnMain:[NSString stringWithFormat:@"⚠「%@」%@，已跳过继续", label, reason]];
+    [self setHintOnMain:[NSString stringWithFormat:@"「%@」%@，已跳过继续", label, reason]];
     if (_lastToastRound == _round) return;   // 每轮最多弹一次，避免刷屏
     _lastToastRound = _round;
     dispatch_async(dispatch_get_main_queue(), ^{
         [[ACFloatingPanel shared] flashToast:
-            [NSString stringWithFormat:@"⚠「%@」%@ → 已跳过，脚本继续循环", label, reason]];
+            [NSString stringWithFormat:@"「%@」%@ → 已跳过，脚本继续循环", label, reason]];
     });
 }
 

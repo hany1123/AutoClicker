@@ -127,12 +127,12 @@ static void ACPanelStartImp(id self, SEL _cmd) {
             if (m) {
                 sOrigExecStart = (void (*)(id, SEL, id, NSInteger))method_getImplementation(m);
                 method_setImplementation(m, (IMP)ACExecStartImp);
-                ACLog(@"✅ 已挂钩原版执行器「开始执行动作列表:整体次数:」");
+                ACLog(@"已挂钩原版执行器「开始执行动作列表:整体次数:」");
             } else {
-                ACLog(@"⚠️ 原版执行器缺少「开始执行动作列表:整体次数:」");
+                ACLog(@"原版执行器缺少「开始执行动作列表:整体次数:」");
             }
         } else {
-            ACLog(@"⚠️ 未检测到原版连点器（整体任务执行器 类不存在）");
+            ACLog(@"未检测到原版连点器（整体任务执行器 类不存在）");
         }
 
         Class panelCls = NSClassFromString(kACPanelClassName);
@@ -142,7 +142,7 @@ static void ACPanelStartImp(id self, SEL _cmd) {
             if (m) {
                 sOrigPanelStart = (void (*)(id, SEL))method_getImplementation(m);
                 method_setImplementation(m, (IMP)ACPanelStartImp);
-                ACLog(@"✅ 已挂钩原版悬浮面板「启动」");
+                ACLog(@"已挂钩原版悬浮面板「启动」");
             }
         }
     });

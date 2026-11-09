@@ -293,7 +293,7 @@ static char kACFieldKey;
        placeholder:@"3" key:@"delay"];
     [self inputRow:@"自动执行脚本名（空=当前配置）" value:c.autoStartScriptName
        placeholder:@"留空使用当前动作" key:@"script"];
-    [self buttonRow:[NSString stringWithFormat:@"🚀 选择自动执行脚本：%@",
+    [self buttonRow:[NSString stringWithFormat:@"选择自动执行脚本：%@",
                      c.autoStartScriptName.length ? c.autoStartScriptName : @"不指定（用默认/当前配置）"]
         action:^(UIView *v) {
             [weak chooseScriptWithTitle:@"选择自动执行脚本" current:[ACConfig shared].autoStartScriptName
@@ -329,10 +329,10 @@ static char kACFieldKey;
     [self switchRow:@"音量键急停（执行/倒计时都有效）" on:c.volumeKeyStop changed:^(UIView *v) {
         [ACConfig shared].volumeKeyStop = [(UISwitch *)v isOn];
     }];
-    [self buttonRow:@"⚡ 立即自动执行一次（忽略开关）" action:^(UIView *v) {
+    [self buttonRow:@"立即自动执行一次（忽略开关）" action:^(UIView *v) {
         [[ACAutoStart shared] triggerNow];
     }];
-    [self buttonRow:@"✕ 取消待执行的自动启动" action:^(UIView *v) {
+    [self buttonRow:@"取消待执行的自动启动" action:^(UIView *v) {
         [[ACAutoStart shared] cancelPending];
     }];
 
@@ -378,7 +378,7 @@ static char kACFieldKey;
                      (unsigned long)c.actions.count] action:^(UIView *v) {
         [[ACActionEditor shared] showInWindow:_host];
     }];
-    [self buttonRow:[NSString stringWithFormat:@"⭐ 默认配置：%@",
+    [self buttonRow:[NSString stringWithFormat:@"默认配置：%@",
                      c.defaultScriptName.length ? c.defaultScriptName : @"未设置（点此选择）"]
         action:^(UIView *v) {
             [weak chooseScriptWithTitle:@"选择默认配置（多脚本时用它）" current:[ACConfig shared].defaultScriptName
@@ -395,10 +395,10 @@ static char kACFieldKey;
     [self switchRow:@"启动时自动载入默认配置" on:c.defaultOnLaunch changed:^(UIView *v) {
         [ACConfig shared].defaultOnLaunch = [(UISwitch *)v isOn];
     }];
-    [self buttonRow:@"📂 脚本管理（加载/另存/重命名/删除/导入导出）" action:^(UIView *v) {
+    [self buttonRow:@"脚本管理（加载/另存/重命名/删除/导入导出）" action:^(UIView *v) {
         [[ACScriptManager shared] showInWindow:_host];
     }];
-    [self buttonRow:@"⭐ 加载内置示范脚本（免费听→解锁→循环→自动停）" action:^(UIView *v) {
+    [self buttonRow:@"加载内置示范脚本（免费听→解锁→循环→自动停）" action:^(UIView *v) {
         ACConfig *cfg = [ACConfig shared];
         [cfg installBuiltinDemoScriptIfNeeded];
         NSString *n = [cfg builtinDemoScriptName];
@@ -414,7 +414,7 @@ static char kACFieldKey;
             [[ACFloatingPanel shared] flashToast:@"示范脚本读取失败"];
         }
     }];
-    [self buttonRow:@"♻️ 重置示范脚本（恢复中文识别参数）" action:^(UIView *v) {
+    [self buttonRow:@"重置示范脚本（恢复中文识别参数）" action:^(UIView *v) {
         [[ACConfig shared] rebuildBuiltinDemoScript];
         [[ACFloatingPanel shared] flashToast:@"示范脚本已重置：精确模式=1、置信度=0.30，并已载入为当前配置"];
     }];
@@ -447,7 +447,7 @@ static char kACFieldKey;
         });
     }];
 
-    [self buttonRow:@"🔍 运行诊断（触摸 / 窗口 / 执行记录）" action:^(UIView *v) {
+    [self buttonRow:@"运行诊断（触摸 / 窗口 / 执行记录）" action:^(UIView *v) {
         NSString *text = [ACOriginalBridge diagnosticText];
         NSString *hit = gACHitDiag.length
             ? [NSString stringWithFormat:@"\n\n===== 窗口命中记录 =====\n%@", gACHitDiag]
@@ -459,7 +459,7 @@ static char kACFieldKey;
                 ? [[text substringToIndex:1500] stringByAppendingString:@"\n…（点「复制」看全部）"]
                 : text
             preferredStyle:UIAlertControllerStyleAlert];
-        [ac addAction:[UIAlertAction actionWithTitle:@"📋 复制完整内容" style:UIAlertActionStyleDefault
+        [ac addAction:[UIAlertAction actionWithTitle:@"复制完整内容" style:UIAlertActionStyleDefault
             handler:^(UIAlertAction *a) {
                 [UIPasteboard generalPasteboard].string = text;
                 [[ACFloatingPanel shared] flashToast:@"诊断已复制，可粘贴发送"];
@@ -470,7 +470,7 @@ static char kACFieldKey;
     }];
 
     [self section:@"⑤  辅助功能"];
-    [self switchRow:@"🛡 无 UI 模式（重启 App 后生效）" on:c.headlessMode changed:^(UIView *v) {
+    [self switchRow:@"无 UI 模式（重启 App 后生效）" on:c.headlessMode changed:^(UIView *v) {
         [ACConfig shared].headlessMode = [(UISwitch *)v isOn];
         [[ACFloatingPanel shared] flashToast:@"重启 App 后生效；无 UI 时连按 3 次音量键可唤出设置"];
     }];
@@ -480,7 +480,7 @@ static char kACFieldKey;
     [self switchRow:@"拦截浏览器跳转" on:c.blockJump changed:^(UIView *v) { [ACConfig shared].blockJump = [(UISwitch *)v isOn]; }];
     [self switchRow:@"自动关闭系统弹出界面" on:c.autoClosePopup changed:^(UIView *v) { [ACConfig shared].autoClosePopup = [(UISwitch *)v isOn]; }];
     [self switchRow:@"悬浮球显示" on:c.floatMode changed:^(UIView *v) { [ACConfig shared].floatMode = [(UISwitch *)v isOn]; }];
-    [self switchRow:@"🪝 贴边变白色长条（吸附隐藏）" on:c.floatEdge changed:^(UIView *v) {
+    [self switchRow:@"贴边变白色长条（吸附隐藏）" on:c.floatEdge changed:^(UIView *v) {
         [ACConfig shared].floatEdge = [(UISwitch *)v isOn];
         [[ACFloatingPanel shared] flashToast:@"拖到左右边缘，停留几秒后收成白色长条；点长条展开"];
     }];

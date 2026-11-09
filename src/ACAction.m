@@ -3,6 +3,12 @@
 //
 #import "ACAction.h"
 
+@interface ACAction ()
+- (NSDictionary *)toDictionaryVisited:(NSMutableSet *)visited;
++ (NSArray<NSDictionary *> *)dictionariesFromActions:(NSArray<ACAction *> *)actions
+                                            visited:(NSMutableSet *)visited;
+@end
+
 @implementation ACAction
 
 - (instancetype)init {
@@ -86,6 +92,17 @@
 }
 
 - (NSDictionary *)toDictionary {
+    return [self toDictionaryVisited:[NSMutableSet set]];
+}
+
+// 带 visited 的序列化：子动作可以嵌套 20 层，若脚本里出现循环引用必须截断，
+// 否则保存配置时无限递归直接栈溢出（原版对应「转为字典已访问:」）。
+- (NSDictionary *)toDictionaryVisited:(NSMutableSet *)visited {
+    NSValue *me = [NSValue valueWithPointer:(__bridge const void *)self];
+    if ([visited containsObject:me]) {
+        return @{@"type": @"tap", @"note": @"（循环引用已截断）"};
+    }
+    [visited addObject:me];
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
     d[@"类型"] = ACActionTypeName(self.type);
     d[@"备注"] = self.note ?: @"";
@@ -123,13 +140,16 @@
     d[@"识色坐标列表"] = cps;
     d[@"识色颜色值列表"] = self.colorValues ?: @[];
     d[@"识别文本列表"] = self.texts ?: @[];
-    d[@"识别成功动作列表"] = [ACAction dictionariesFromActions:self.successActions];
+    NSArray *subDicts = [ACAction dictionariesFromActions:self.successActions visited:visited];
+    d[@"识别成功动作列表"] = subDicts;
+    d[@"successActions"] = subDicts;   // 原版导出的就是英文 key，两个都写保证双向兼容
     d[@"识别成功后点击目标"] = @(self.clickTargetOnSuccess);
     d[@"识字精确模式"] = @(self.preciseText);
     d[@"等待时间"] = @(self.waitMs);
     d[@"匹配相似度"] = @(self.similarity);
     d[@"录制回放倍数"] = @(self.playbackSpeed);
     d[@"录制事件列表"] = self.recordEvents ?: @[];
+    [visited removeObject:me];
     return d;
 }
 
@@ -142,8 +162,12 @@
     return out;
 }
 + (NSArray<NSDictionary *> *)dictionariesFromActions:(NSArray<ACAction *> *)actions {
+    return [self dictionariesFromActions:actions visited:[NSMutableSet set]];
+}
++ (NSArray<NSDictionary *> *)dictionariesFromActions:(NSArray<ACAction *> *)actions
+                                             visited:(NSMutableSet *)visited {
     NSMutableArray *out = [NSMutableArray array];
-    for (ACAction *a in actions) [out addObject:[a toDictionary]];
+    for (ACAction *a in actions) [out addObject:[a toDictionaryVisited:visited]];
     return out;
 }
 
@@ -169,6 +193,10 @@
 
 - (NSString *)summary {
     NSString *head = self.note.length ? self.note : ACActionTypeName(self.type);
+    if (self.successActions.count) {
+        head = [NSString stringWithFormat:@"%@ [+%lu]", head,
+                (unsigned long)self.successActions.count];
+    }
     switch (self.type) {
         case ACActionTypeTap: case ACActionTypeDoubleTap: case ACActionTypeLongPress:
             return [NSString stringWithFormat:@"%@  (%.0f, %.0f) ×%ld", head, self.x, self.y, (long)self.repeatCount];

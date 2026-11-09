@@ -72,13 +72,18 @@ static void ACCloseSystemPopup(void) {
     if ([[UIApplication sharedApplication] respondsToSelector:@selector(keyWindow)]) {
         w = [UIApplication sharedApplication].keyWindow;
     }
+    // 插件窗口上 present 的界面（动作编辑弹窗 / 识字测试结果 / 识图测试结果 / 图片预览）
+    // 一律不动。旧逻辑靠「标题含连点器」认自己人，而这些弹窗标题都不含，
+    // 每 2 秒会被自动关掉 —— 表现就是「识字测试点了没反应 / 文字识别不出来」。
+    if ([[w accessibilityIdentifier] isEqualToString:@"LBB5_AC_WINDOW"]) return;
     UIViewController *root = w.rootViewController;
     if (!root) return;
     UIViewController *p = root.presentedViewController;
     // 只关闭系统样式弹窗，应用自身的设置面板不误伤
     while (p) {
         BOOL isOurs = [p isKindOfClass:[UIAlertController class]] &&
-                      [((UIAlertController *)p).title containsString:@"连点器"];
+                      ([((UIAlertController *)p).title containsString:@"连点器"] ||
+                       [p.view.accessibilityIdentifier hasPrefix:@"LBB5_AC"]);
         if (!isOurs) {
             [p dismissViewControllerAnimated:YES completion:nil];
             ACLog(@"已自动关闭弹出界面：%@", NSStringFromClass([p class]));

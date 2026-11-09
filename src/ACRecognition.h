@@ -19,6 +19,10 @@
 @property (nonatomic, copy) void (^beforeCapture)(void);
 @property (nonatomic, copy) void (^afterCapture)(void);
 
+// 最近一次截图与诊断信息：识字/识图失败时要能分清「截图是黑的」还是「OCR 没认出字」
+@property (nonatomic, strong) UIImage *lastCaptureImage;
+@property (nonatomic, copy)   NSString *lastCaptureInfo;
+
 - (UIImage *)screenshot;
 - (UIColor *)colorAtPoint:(CGPoint)point image:(UIImage *)image;
 - (uint32_t)rgbAtPoint:(CGPoint)point image:(UIImage *)image;

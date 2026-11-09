@@ -42,6 +42,29 @@ static BOOL ACIsSystemOverlayWindow(UIWindow *w) {
            [cn containsString:@"UIAlert"];
 }
 
+// 把截图缩成 32×32 灰度采样，判断是不是黑屏/纯色（Metal/视频层截图失败的典型表现）
+static void ACCaptureSample(UIImage *img, double *meanOut, double *varOut) {
+    *meanOut = 0; *varOut = 0;
+    if (!img || !img.CGImage) return;
+    const size_t N = 32;
+    uint8_t px[N * N] = {0};
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
+    CGContextRef c = CGBitmapContextCreate(px, N, N, 8, N, cs, (CGBitmapInfo)kCGImageAlphaNone);
+    CGColorSpaceRelease(cs);
+    if (!c) return;
+    CGContextDrawImage(c, CGRectMake(0, 0, N, N), img.CGImage);
+    CGContextRelease(c);
+    double sum = 0, sum2 = 0;
+    for (size_t i = 0; i < N * N; i++) { sum += px[i]; sum2 += (double)px[i] * px[i]; }
+    double m = sum / (N * N);
+    *meanOut = m;
+    *varOut = MAX(0, sum2 / (N * N) - m * m);
+}
+static BOOL ACCaptureLooksFlat(UIImage *img) {
+    double m = 0, v = 0; ACCaptureSample(img, &m, &v);
+    return (v < 4.0);   // 方差极小 = 全黑/全白/纯色
+}
+
 - (UIImage *)screenshotOnMain {
     if (self.beforeCapture) self.beforeCapture();
     CGRect bounds = [UIScreen mainScreen].bounds;
@@ -66,19 +89,45 @@ static BOOL ACIsSystemOverlayWindow(UIWindow *w) {
              : a.windowLevel > b.windowLevel ? NSOrderedDescending : NSOrderedSame;
     }];
 
+    __block NSInteger drawnWindows = 0;
+    void (^drawAll)(BOOL) = ^(BOOL viaLayer) {
+        CGContextRef c = UIGraphicsGetCurrentContext();
+        for (UIWindow *w in wins) {
+            if (w.hidden || w.alpha < 0.01f) continue;
+            if (ACIsPluginWindow(w) || ACIsSystemOverlayWindow(w)) continue;
+            if (w.frame.size.width < bounds.size.width * 0.5) continue;
+            CGContextSaveGState(c);
+            CGContextTranslateCTM(c, w.frame.origin.x, w.frame.origin.y);
+            if (viaLayer) [w.layer renderInContext:c];
+            else [w drawViewHierarchyInRect:w.bounds afterScreenUpdates:NO];
+            CGContextRestoreGState(c);
+            drawnWindows++;
+        }
+    };
+
     UIGraphicsBeginImageContextWithOptions(bounds.size, NO, 0);
-    CGContextRef ctx = UIGraphicsGetCurrentContext();
-    for (UIWindow *w in wins) {
-        if (w.hidden || w.alpha < 0.01f) continue;
-        if (ACIsPluginWindow(w) || ACIsSystemOverlayWindow(w)) continue;
-        if (w.frame.size.width < bounds.size.width * 0.5) continue;
-        CGContextSaveGState(ctx);
-        CGContextTranslateCTM(ctx, w.frame.origin.x, w.frame.origin.y);
-        [w drawViewHierarchyInRect:w.bounds afterScreenUpdates:NO];
-        CGContextRestoreGState(ctx);
-    }
+    drawAll(NO);
     UIImage *img = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
+
+    // 第一路拿到的若是纯色/黑屏（Metal、AVPlayer、SpriteKit 等图层 drawViewHierarchy 截不到），
+    // 换 CALayer renderInContext 再截一次 —— 这也是「文字识别一个字都认不到」的常见真因。
+    BOOL fallback = NO;
+    if (ACCaptureLooksFlat(img)) {
+        drawnWindows = 0;
+        UIGraphicsBeginImageContextWithOptions(bounds.size, NO, 0);
+        drawAll(YES);
+        UIImage *img2 = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+        if (img2) { img = img2; fallback = YES; }
+    }
+    double mean = 0, var = 0; ACCaptureSample(img, &mean, &var);
+    self.lastCaptureImage = img;
+    self.lastCaptureInfo = [NSString stringWithFormat:
+        @"截图 %.0f×%.0f px · 有效窗口 %ld · %@ · 亮度均值 %.0f / 方差 %.0f%@",
+        img ? img.size.width : 0, img ? img.size.height : 0, (long)drawnWindows,
+        fallback ? @"图层渲染兜底" : @"视图层级渲染", mean, var,
+        (var < 4.0) ? @"（疑似纯色/黑屏）" : @""];
     if (self.afterCapture) self.afterCapture();
     return img;
 }
@@ -263,7 +312,7 @@ static BOOL ACContainsChinese(NSString *s) {
     }
     VNRecognizeTextRequest *req = [self ac_textRequestForKeywords:texts precise:precise];
     // 置信度上限保护：老配置里的 0.80 会把中文结果几乎全过滤掉，最高只按 0.5 算
-    double conf = MIN(MAX(minConfidence, 0.0), 0.5);
+    double conf = MIN(MAX(minConfidence, 0.0), 0.30);
     VNImageRequestHandler *handler = [[VNImageRequestHandler alloc]
         initWithCGImage:shot.CGImage options:@{}];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -279,6 +328,19 @@ static BOOL ACContainsChinese(NSString *s) {
                 initWithCGImage:shot.CGImage options:@{}];
             err = nil;
             if ([h2 performRequests:@[fb] error:&err]) { used = fb; ok = YES; }
+        }
+        // 请求成功却一行都没认到：多半是 zh-Hans+en-US 这组语言在该系统版本上不生效，
+        // 用「不指定语言 + Accurate」兜底再跑一次（iOS 16.x 实测会命中这一步）。
+        if (ok && (used.results ?: @[]).count == 0) {
+            VNRecognizeTextRequest *fb3 = [[VNRecognizeTextRequest alloc] init];
+            fb3.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+            fb3.usesLanguageCorrection = YES;
+            VNImageRequestHandler *h3 = [[VNImageRequestHandler alloc]
+                initWithCGImage:shot.CGImage options:@{}];
+            err = nil;
+            if ([h3 performRequests:@[fb3] error:&err] && (fb3.results ?: @[]).count) {
+                used = fb3; ok = YES;
+            }
         }
         NSMutableArray<ACHit *> *hits = [NSMutableArray array];
         NSMutableArray<NSString *> *lines = [NSMutableArray array];
