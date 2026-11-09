@@ -19,15 +19,14 @@
 
 #pragma mark - OCR 输入规范化 / 串行化
 
-#pragma mark - OCR 输入规范化 / 串行化
-
-// 真机 iOS 16.3 的 v15 逐档诊断给出了硬证据：
-//   精确档(Accurate) 无论哪种语言组合都报 "Error computing NN outputs."，
-//   只有快速档(Fast) 能跑；而快速档不指定语言时，中文被认成
-//   "BAIZHI WEIXUN" / "177J(Bi" 这类 ASCII 乱码 → 命中 0 处。
-// 所以：①统一把输入重绘成不带 alpha 的 32 位 RGB，最长边 <=1600；
-//       ②用户框了识别区域时先裁剪再放大，小字识别率明显更高；
-//       ③档位优先「快速 + 中文」，见 ac_captureAndOCR:。
+// v15 曾观察到「精确档 NN 报错、快速档只出 ASCII 乱码」，v17 据此推断
+// 设备中文 Vision 模型缺失 —— v18 真机 A/B 已证伪：同一台设备、同一个 dylib，
+// 米家 App 全屏输入下「精确+纯中文」认出 16 行 / 中文 12 行、置信度 1.00。
+// 差异在输入图与画面，不在系统模型：
+//   成功：全屏输入 / 有效窗口 1 / 亮度均值 171 / 系统字体白底
+//   失败：149×46pt 裁剪放大 / 有效窗口 3 / 亮度均值 45 / 深色艺术字
+// 所以：①统一重绘成不带 alpha 的 RGB；②裁剪只是第一尝试，必须保留全屏兜底；
+//       ③档位排序由动作的精确/快速优先决定，成功档按输入模式分别记忆。
 static CGImageRef ACPreparedCGImage(CGImageRef src, BOOL upscaleSmall) CF_RETURNS_RETAINED {
     if (!src) return NULL;
     CGFloat w = (CGFloat)CGImageGetWidth(src), h = (CGFloat)CGImageGetHeight(src);
@@ -85,8 +84,14 @@ static CGImageRef ACCropCGImage(CGImageRef src, CGSize shotSize,
     return CGImageCreateWithImageInRect(src, px);   // +1
 }
 
-// 上一次成功的档位：自动停止监视器每 1.2s 跑一次 OCR，别每次都从头试满所有档
-static NSString *gACPreferredOCRMode = nil;
+// 上一次成功的档位：自动停止监视器每 1.2s 跑一次 OCR，别每次都从头试满所有档。
+// v18：按输入模式分开记 —— 全屏命中的档位不该被拿到裁剪输入上复用（真机证明两者表现相反）。
+static NSMutableDictionary<NSString *, NSString *> *ACPreferredModes(void) {
+    static NSMutableDictionary *d = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ d = [NSMutableDictionary dictionary]; });
+    return d;
+}
 
 // Vision 请求全局串行：自动停止监视器和识字测试可能同时发起 OCR，
 // 并发抢 Neural Engine 也会报 NN outputs 错误。
@@ -424,12 +429,21 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
         return;
     }
     CGImageRef rawCG = shot.CGImage;
-    CGRect ptRect = CGRectMake(0, 0, shot.size.width, shot.size.height);
-    CGImageRef cropCG = ACCropCGImage(rawCG, shot.size, regions, &ptRect);
-    BOOL cropped = (cropCG != NULL);
-    if (!cropped) ptRect = CGRectMake(0, 0, shot.size.width, shot.size.height);
-    CGImageRef ocrCG = ACPreparedCGImage(cropCG ?: rawCG, cropped);
-    if (cropCG) CGImageRelease(cropCG);
+    // 宽高在主线程先取好：OCR 在串行队列异步执行，别在 block 里再碰 shot.CGImage
+    size_t rawW = CGImageGetWidth(rawCG), rawH = CGImageGetHeight(rawCG);
+    CGRect fullPt = CGRectMake(0, 0, shot.size.width, shot.size.height);
+    CGRect cropPt = fullPt;
+    CGImageRef cropRaw = ACCropCGImage(rawCG, shot.size, regions, &cropPt);
+    BOOL cropped = (cropRaw != NULL);
+    if (!cropped) cropPt = fullPt;
+    // v18 真机 A/B：同一台设备、同一个 dylib，米家 App 走「全屏输入」时
+    // 精确+纯中文认出 16 行 / 中文 12 行；另一个 App 一旦框了 149×46pt 小区域，
+    // 精确档全部 NN 失败、快速档只认出 1 行 ASCII 乱码。
+    // 所以框选区只作为第一尝试，必须同时准备全屏输入做兜底，不能只剩一份输入。
+    CGImageRef inFull = ACPreparedCGImage(rawCG, NO);
+    CGImageRef inCrop = cropped ? ACPreparedCGImage(cropRaw, YES) : NULL;
+    if (cropRaw) CGImageRelease(cropRaw);
+    if (!inFull) inFull = (CGImageRef)CFRetain(rawCG);
     double conf = MIN(MAX(minConfidence, 0.0), 0.30);
 
     BOOL needChinese = NO;
@@ -438,7 +452,8 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
     }
 
     dispatch_async(ACOCRQueue(), ^{
-        // 真机证据：精确档全挂，所以快速档排前面；「中文」档排「默认语言」档前面。
+        // 精确档「全挂」只是某一次暗色/裁剪输入下的表现，不是设备能力结论（v18 已证伪）。
+        // 保留精确优先 / 快速优先两种排序，由动作里的「档位」决定。
         NSArray *fast = @[
             @{@"name":@"快速+纯中文",     @"acc":@NO,  @"corr":@NO,  @"lang":@2, @"small":@YES},
             @{@"name":@"快速+中文",       @"acc":@NO,  @"corr":@NO,  @"lang":@1},
@@ -448,74 +463,106 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
             @{@"name":@"精确+中文",       @"acc":@YES, @"corr":@NO,  @"lang":@1},
             @{@"name":@"精确+中文+校正",  @"acc":@YES, @"corr":@YES, @"lang":@1},
             @{@"name":@"精确+默认语言",   @"acc":@YES, @"corr":@NO,  @"lang":@0}];
-        NSMutableArray *modes = [NSMutableArray arrayWithArray:
-            precise ? [accM arrayByAddingObjectsFromArray:fast]
-                    : [fast arrayByAddingObjectsFromArray:accM]];
-        if (gACPreferredOCRMode.length) {
-            NSInteger hit = NSNotFound;
-            for (NSInteger i = 0; i < (NSInteger)modes.count; i++) {
-                if ([modes[i][@"name"] isEqualToString:gACPreferredOCRMode]) { hit = i; break; }
+        NSMutableDictionary<NSString *, NSString *> *prefs = ACPreferredModes();
+        NSArray *(^orderedModes)(NSString *) = ^NSArray *(NSString *key) {
+            NSMutableArray *arr = [NSMutableArray arrayWithArray:
+                precise ? [accM arrayByAddingObjectsFromArray:fast]
+                        : [fast arrayByAddingObjectsFromArray:accM]];
+            NSString *pref = prefs[key];
+            if (pref.length) {
+                NSInteger hit = NSNotFound;
+                for (NSInteger i = 0; i < (NSInteger)arr.count; i++) {
+                    if ([arr[i][@"name"] isEqualToString:pref]) { hit = i; break; }
+                }
+                if (hit != NSNotFound && hit > 0) {
+                    NSDictionary *m = arr[hit];
+                    [arr removeObjectAtIndex:hit];
+                    [arr insertObject:m atIndex:0];
+                }
             }
-            if (hit != NSNotFound && hit > 0) {
-                NSDictionary *m = modes[hit];
-                [modes removeObjectAtIndex:hit];
-                [modes insertObject:m atIndex:0];
-            }
-        }
+            return arr;
+        };
 
         VNRecognizeTextRequest *best = nil;
         NSArray *bestResults = nil;
         NSString *bestName = nil;
         NSInteger bestScore = -1;
         NSUInteger bestZh = 0;
+        CGImageRef bestCG = inFull;
+        CGRect bestPt = fullPt;
+        BOOL bestIsCrop = NO;
         NSMutableArray<NSString *> *trace = [NSMutableArray array];
         NSString *firstErr = nil;
-        for (NSDictionary *m in modes) {
-            VNRecognizeTextRequest *r = ACMakeOCRRequest([m[@"acc"] boolValue],
-                                                        [m[@"corr"] boolValue],
-                                                        [m[@"lang"] integerValue],
-                                                        [m[@"small"] boolValue]);
-            VNImageRequestHandler *h = [[VNImageRequestHandler alloc]
-                initWithCGImage:ocrCG options:@{}];
-            NSError *e = nil;
-            BOOL ok = [h performRequests:@[r] error:&e];
-            NSArray *res = ok ? (r.results ?: @[]) : @[];
-            NSUInteger zh = res.count ? ACChineseLineCount(res) : 0;
-            [trace addObject:[NSString stringWithFormat:@"%@:%@%lu行/中文%lu",
-                m[@"name"], ok ? @"OK " : @"失败 ",
-                (unsigned long)res.count, (unsigned long)zh]];
-            if (!ok) {
-                if (!firstErr) firstErr = e.localizedDescription ?: @"未知错误";
-                continue;
-            }
-            NSInteger score = (NSInteger)(zh * 100 + res.count);
-            if (score > bestScore) {
-                bestScore = score; best = r; bestResults = res;
-                bestName = m[@"name"]; bestZh = zh;
-            }
-            // 认到中文（或关键词本就不含中文）才停；中文全认成 ASCII 乱码时继续下一档
-            if (res.count > 0 && (!needChinese || zh > 0)) {
-                gACPreferredOCRMode = m[@"name"];
-                break;
+        BOOL stopped = NO;
+        BOOL ranFull = NO;
+        // 第 1 轮：框选裁剪图（尊重用户意图）；认不到中文自动进入第 2 轮全屏图。
+        // 全局按「中文行数×100+总行数」选最优，坐标按选中那份输入换算回全屏。
+        NSInteger passes = inCrop ? 2 : 1;
+        for (NSInteger pass = 0; pass < passes && !stopped; pass++) {
+            BOOL isCrop = (pass == 0 && inCrop != NULL);
+            if (!isCrop) ranFull = YES;
+            CGImageRef cur = isCrop ? inCrop : inFull;
+            CGRect curPt = isCrop ? cropPt : fullPt;
+            NSString *tag = isCrop ? @"裁剪" : @"全屏";
+            NSString *key = isCrop ? @"crop" : @"full";
+            for (NSDictionary *m in orderedModes(key)) {
+                VNRecognizeTextRequest *r = ACMakeOCRRequest([m[@"acc"] boolValue],
+                                                            [m[@"corr"] boolValue],
+                                                            [m[@"lang"] integerValue],
+                                                            [m[@"small"] boolValue]);
+                VNImageRequestHandler *h = [[VNImageRequestHandler alloc]
+                    initWithCGImage:cur options:@{}];
+                NSError *e = nil;
+                BOOL ok = [h performRequests:@[r] error:&e];
+                NSArray *res = ok ? (r.results ?: @[]) : @[];
+                NSUInteger zh = res.count ? ACChineseLineCount(res) : 0;
+                [trace addObject:[NSString stringWithFormat:@"%@/%@:%@%lu行/中文%lu",
+                    tag, m[@"name"], ok ? @"OK " : @"失败 ",
+                    (unsigned long)res.count, (unsigned long)zh]];
+                if (!ok) {
+                    if (!firstErr) firstErr = e.localizedDescription ?: @"未知错误";
+                    continue;
+                }
+                NSInteger score = (NSInteger)(zh * 100 + res.count);
+                if (score > bestScore) {
+                    bestScore = score; best = r; bestResults = res;
+                    bestName = m[@"name"]; bestZh = zh;
+                    bestCG = cur; bestPt = curPt; bestIsCrop = isCrop;
+                }
+                // 认到中文（或关键词本就不含中文）才停；否则继续下一档、下一份输入
+                if (res.count > 0 && (!needChinese || zh > 0)) {
+                    prefs[key] = m[@"name"];
+                    stopped = YES;
+                    break;
+                }
             }
         }
 
-        NSString *inputDesc = cropped
+        NSString *inputDesc = bestIsCrop
             ? [NSString stringWithFormat:@"框选区(%.0f,%.0f %.0f×%.0f pt) 裁剪放大",
-               ptRect.origin.x, ptRect.origin.y, ptRect.size.width, ptRect.size.height]
+               bestPt.origin.x, bestPt.origin.y, bestPt.size.width, bestPt.size.height]
             : @"全屏";
-        NSString *diag = [NSString stringWithFormat:
+        NSMutableString *diag = [NSMutableString stringWithFormat:
             @"OCR 档位：%@ · 输入：%@ · 逐档：%@",
             best ? (bestName ?: @"有结果") : @"全部失败",
             inputDesc, [trace componentsJoinedByString:@" / "]];
+        if (cropped) {
+            [diag appendString:ranFull
+                ? (bestIsCrop ? @" · 已加跑全屏兜底，仍以框选裁剪结果最优"
+                              : @" · 全屏兜底生效（结果来自全屏输入）")
+                : @" · 框选裁剪首轮即命中，未跑全屏"];
+        }
         if (needChinese && best && bestZh == 0) {
-            diag = [diag stringByAppendingString:
-                @" · 结论：本机中文 OCR 模型不可用，请在编辑里用「框选文字图案」改走图案匹配"];
+            // v17 曾写成「本机中文 OCR 模型不可用」，v18 被另一 App 的全屏识别结果证伪，
+            // 不再把单画面失败泛化成设备能力结论。
+            [diag appendString:
+                @" · 结论：本次画面没认出中文行，不等于系统模型不可用。建议清空识别区域改全屏、避开暗色/艺术字页面，或用编辑里「框选文字图案」改走图案匹配"];
         }
 
-        NSMutableArray<ACHit *> *hits = [NSMutableArray array];
+        NSMutableArray<ACHit *> *hitsAll = [NSMutableArray array];
+        NSMutableArray<ACHit *> *hitsInRegion = [NSMutableArray array];
         NSMutableArray<NSString *> *lines = [NSMutableArray array];
-        CGFloat sx = ptRect.size.width, sy = ptRect.size.height;
+        CGFloat sx = bestPt.size.width, sy = bestPt.size.height;
         for (VNRecognizedTextObservation *obs in (bestResults ?: @[])) {
             NSArray<VNRecognizedText *> *cands = [obs topCandidates:1];
             NSString *line = cands.count ? cands[0].string : @"";
@@ -532,30 +579,44 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
             }
             if (!matched) continue;
             CGRect bb = obs.boundingBox;
-            CGRect r = CGRectMake(ptRect.origin.x + bb.origin.x * sx,
-                                  ptRect.origin.y + (1.0 - bb.origin.y - bb.size.height) * sy,
+            CGRect r = CGRectMake(bestPt.origin.x + bb.origin.x * sx,
+                                  bestPt.origin.y + (1.0 - bb.origin.y - bb.size.height) * sy,
                                   bb.size.width * sx, bb.size.height * sy);
-            if (regions.count) {
-                BOOL inRegion = NO;
-                for (NSValue *v in regions) if (CGRectIntersectsRect(v.CGRectValue, r)) { inRegion = YES; break; }
-                if (!inRegion) continue;
-            }
             ACHit *hit = [[ACHit alloc] init];
             hit.rect = r;
             hit.center = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
             hit.score = score;
             hit.text = line;
-            [hits addObject:hit];
+            [hitsAll addObject:hit];
+            if (regions.count) {
+                for (NSValue *v in regions) {
+                    if (CGRectIntersectsRect(v.CGRectValue, r)) { [hitsInRegion addObject:hit]; break; }
+                }
+            }
         }
+        // 真机常见：用户框的 149×46pt 小区域其实没框住目标文字。
+        // 走到全屏兜底且框选区内零命中时，允许全屏命中，否则「认到了也点不了」。
+        BOOL regionFilterSkipped = NO;
+        NSArray<ACHit *> *hits;
+        if (regions.count && !bestIsCrop && hitsInRegion.count == 0 && hitsAll.count) {
+            hits = hitsAll;
+            regionFilterSkipped = YES;
+        } else {
+            hits = regions.count ? hitsInRegion : hitsAll;
+        }
+        if (regionFilterSkipped)
+            [diag appendString:@" · 框选区内零命中，已允许全屏命中（区域可能框错，建议清空）"];
         NSString *errText = best ? nil :
-            [NSString stringWithFormat:@"OCR 失败：%@（全部 %lu 档均不可用）",
-             firstErr ?: @"未知错误", (unsigned long)modes.count];
+            [NSString stringWithFormat:@"OCR 失败：%@（%lu 次尝试均不可用）",
+             firstErr ?: @"未知错误", (unsigned long)trace.count];
         NSString *info = [NSString stringWithFormat:
             @"%@ · 屏幕 %lux%lu px · 共认到 %lu 行（中文 %lu 行）",
-            diag, (unsigned long)CGImageGetWidth(rawCG), (unsigned long)CGImageGetHeight(rawCG),
+            diag, (unsigned long)rawW, (unsigned long)rawH,
             (unsigned long)lines.count, (unsigned long)bestZh];
-        UIImage *ocrUIImage = [UIImage imageWithCGImage:ocrCG];
-        CGImageRelease(ocrCG);
+        // 预览图必须是「最终选中」的那份输入，否则用户看的是没起作用的裁剪图
+        UIImage *ocrUIImage = [UIImage imageWithCGImage:bestCG];
+        if (inCrop) CGImageRelease(inCrop);
+        CGImageRelease(inFull);
         dispatch_async(dispatch_get_main_queue(), ^{
             self.lastOCRInfo = info;
             self.lastOCRImage = ocrUIImage;

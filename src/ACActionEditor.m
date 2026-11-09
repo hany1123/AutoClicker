@@ -1815,8 +1815,8 @@ static NSArray *ACColorsFromString(NSString *s) {
     [m appendFormat:@"关键词：%@\n", [a.texts componentsJoinedByString:@"  /  "] ?: @"（空）"];
     [m appendFormat:@"档位：%@（按中文结果选档）\n", a.preciseText ? @"精确优先" : @"快速优先"];
     [m appendFormat:@"识别区域：%@\n",
-        a.regions.count ? [NSString stringWithFormat:@"%lu 块（已裁剪放大）", (unsigned long)a.regions.count]
-                        : @"全屏（建议框选大致区域提高识别率）"];
+        a.regions.count ? [NSString stringWithFormat:@"%lu 块（先试裁剪，认不到中文自动回退全屏）", (unsigned long)a.regions.count]
+                        : @"全屏（推荐；框选仅用于排除干扰）"];
     if (a.imageBase64.count)
         [m appendFormat:@"文字图案：%lu 张（实际执行走图案匹配，不依赖 OCR）\n",
          (unsigned long)a.imageBase64.count];
@@ -1839,9 +1839,16 @@ static NSArray *ACColorsFromString(NSString *s) {
     }
     if (lines.count > 20) [m appendFormat:@"  …还有 %lu 行\n", (unsigned long)(lines.count - 20)];
     [m appendString:@"\n照着「认到的文字」改 ① 的关键词最准。"];
-    [m appendString:@"\n中文认不出时，用编辑里的「框选文字图案」改走图案匹配（不依赖 OCR）。"];
+    [m appendString:@"\n中文认不出时：先「清空识别区域」改全屏再测；仍不行用「框选文字图案」改走图案匹配（不依赖 OCR）。"];
     if (a.regions.count == 0)
-        [m appendString:@"\n也可先「屏幕框选识别区域」框住目标文字再测。"];
+        [m appendString:@"\n确有干扰才用「屏幕框选识别区域」，框大一点，别只框一小条。"];
+    NSString *capInfo = [ACRecognition shared].lastCaptureInfo ?: @"";
+    NSRange br = [capInfo rangeOfString:@"亮度均值 "];
+    if (br.location != NSNotFound) {
+        CGFloat lum = (CGFloat)[[capInfo substringFromIndex:NSMaxRange(br)] floatValue];
+        if (lum > 0 && lum < 80)
+            [m appendString:@"\n本次画面偏暗（亮度均值 < 80）：暗底 / 艺术字会明显拉低中文识别率。"];
+    }
 
     UIAlertController *r = [UIAlertController alertControllerWithTitle:@"识字测试结果"
         message:m preferredStyle:UIAlertControllerStyleAlert];
