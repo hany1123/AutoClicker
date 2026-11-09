@@ -492,6 +492,14 @@ static void ACUnmarkActionActive(ACAction *a) {
     if (a.type == ACActionTypeFindImage) {
         return [r matchImages:a.imageBase64 regions:a.regions similarity:a.similarity image:shot];
     }
+    // 设备上中文 Vision 模型不可用（精确档报 NN 错误、快速档只认出拉丁字母）时，
+    // 识字动作只要框过「文字图案」，就完全绕开 OCR 改走模板匹配。
+    // 阈值固定 0.70：识字动作的 similarity 是 OCR 置信度(<=0.30)，拿来当 NCC 阈值会乱命中。
+    // 传 nil = 全屏搜索：识字动作的 regions 是「OCR 裁剪区」，拿来当模板搜索范围
+    // 会把匹配锁死在那一小块（背景相似就容易误命中），两种语义不要混用。
+    if (a.type == ACActionTypeFindText && a.imageBase64.count) {
+        return [r matchImages:a.imageBase64 regions:nil similarity:0.70 image:shot];
+    }
     // 识字是异步的 Vision 请求，用信号量同步到执行队列
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     [r recognizeTexts:a.texts precise:a.preciseText minConfidence:a.similarity

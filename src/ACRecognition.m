@@ -372,20 +372,27 @@ static BOOL ACContainsChinese(NSString *s) {
     return req;
 }
 
-// 中文档显式指定简体中文 + 英文。个别系统版本不认这组语言时 setter 会抛异常，
-// 捕获后保持系统默认语言，由后面的「默认语言」档继续兜底。
+// langMode: 0=系统默认语言 1=简体中文+英文 2=只给简体中文（不让英文模型抢）
+// 个别系统版本不认这组语言时 setter 会抛异常，捕获后保持默认语言，由后续档兜底。
 // 注：不调用 supportedRecognitionLanguages... 系列类方法 —— 不同 Xcode SDK 里
-// 这个方法签名带不带 revision: 不一样，直接引用会在 CI 上报 no known class method。
-static VNRecognizeTextRequest *ACMakeOCRRequest(BOOL accurate, BOOL correction, BOOL chinese) {
+// 该方法签名带不带 revision: 不一样，直接引用会在 CI 上报 no known class method。
+static VNRecognizeTextRequest *ACMakeOCRRequest(BOOL accurate, BOOL correction,
+                                                NSInteger langMode, BOOL smallText) {
     VNRecognizeTextRequest *r = [[VNRecognizeTextRequest alloc] init];
     r.recognitionLevel = accurate ? VNRequestTextRecognitionLevelAccurate
                                   : VNRequestTextRecognitionLevelFast;
     r.usesLanguageCorrection = correction;
-    if (chinese) {
-        @try { r.recognitionLanguages = @[@"zh-Hans", @"en-US"]; }
-        @catch (NSException *e) {
+    if (langMode > 0) {
+        @try {
+            r.recognitionLanguages = (langMode == 2) ? @[@"zh-Hans"]
+                                                     : @[@"zh-Hans", @"en-US"];
+        } @catch (NSException *e) {
             ACLog(@"设置 OCR 语言失败，退回系统默认语言: %@", e.reason);
         }
+    }
+    if (smallText) {
+        @try { r.minimumTextHeight = 0.01f; }   // 小字（如「免费听30天」）更容易被检出
+        @catch (NSException *e) { ACLog(@"设置最小字高失败: %@", e.reason); }
     }
     return r;
 }
@@ -433,12 +440,14 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
     dispatch_async(ACOCRQueue(), ^{
         // 真机证据：精确档全挂，所以快速档排前面；「中文」档排「默认语言」档前面。
         NSArray *fast = @[
-            @{@"name":@"快速+中文",       @"acc":@NO,  @"corr":@NO,  @"lang":@YES},
-            @{@"name":@"快速+默认语言",   @"acc":@NO,  @"corr":@NO,  @"lang":@NO}];
+            @{@"name":@"快速+纯中文",     @"acc":@NO,  @"corr":@NO,  @"lang":@2, @"small":@YES},
+            @{@"name":@"快速+中文",       @"acc":@NO,  @"corr":@NO,  @"lang":@1},
+            @{@"name":@"快速+默认语言",   @"acc":@NO,  @"corr":@NO,  @"lang":@0}];
         NSArray *accM = @[
-            @{@"name":@"精确+中文",       @"acc":@YES, @"corr":@NO,  @"lang":@YES},
-            @{@"name":@"精确+中文+校正",  @"acc":@YES, @"corr":@YES, @"lang":@YES},
-            @{@"name":@"精确+默认语言",   @"acc":@YES, @"corr":@NO,  @"lang":@NO}];
+            @{@"name":@"精确+纯中文",     @"acc":@YES, @"corr":@NO,  @"lang":@2, @"small":@YES},
+            @{@"name":@"精确+中文",       @"acc":@YES, @"corr":@NO,  @"lang":@1},
+            @{@"name":@"精确+中文+校正",  @"acc":@YES, @"corr":@YES, @"lang":@1},
+            @{@"name":@"精确+默认语言",   @"acc":@YES, @"corr":@NO,  @"lang":@0}];
         NSMutableArray *modes = [NSMutableArray arrayWithArray:
             precise ? [accM arrayByAddingObjectsFromArray:fast]
                     : [fast arrayByAddingObjectsFromArray:accM]];
@@ -464,7 +473,8 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
         for (NSDictionary *m in modes) {
             VNRecognizeTextRequest *r = ACMakeOCRRequest([m[@"acc"] boolValue],
                                                         [m[@"corr"] boolValue],
-                                                        [m[@"lang"] boolValue]);
+                                                        [m[@"lang"] integerValue],
+                                                        [m[@"small"] boolValue]);
             VNImageRequestHandler *h = [[VNImageRequestHandler alloc]
                 initWithCGImage:ocrCG options:@{}];
             NSError *e = nil;
@@ -500,7 +510,7 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
             inputDesc, [trace componentsJoinedByString:@" / "]];
         if (needChinese && best && bestZh == 0) {
             diag = [diag stringByAppendingString:
-                @" · 警告：没认到中文行，本机中文 OCR 模型可能不可用"];
+                @" · 结论：本机中文 OCR 模型不可用，请在编辑里用「框选文字图案」改走图案匹配"];
         }
 
         NSMutableArray<ACHit *> *hits = [NSMutableArray array];

@@ -215,7 +215,11 @@
         case ACActionTypeFindColor:
             return [NSString stringWithFormat:@"%@  %lu 个色点", head, (unsigned long)self.colorPoints.count];
         case ACActionTypeFindText:
-            return [NSString stringWithFormat:@"%@  %@", head, [self.texts componentsJoinedByString:@"/"]];
+            return [NSString stringWithFormat:@"%@  %@%@", head,
+                    [self.texts componentsJoinedByString:@"/"],
+                    self.imageBase64.count
+                        ? [NSString stringWithFormat:@" [图案%lu张·不走OCR]",
+                           (unsigned long)self.imageBase64.count] : @""];
         case ACActionTypeRecord:
             return [NSString stringWithFormat:@"%@  %lu 事件 / %.2f 倍速", head, (unsigned long)self.recordEvents.count, self.playbackSpeed];
         case ACActionTypeStop:

@@ -1497,6 +1497,39 @@ static NSArray *ACColorsFromString(NSString *s) {
                     handler:^(UIAlertAction *t) { [weak startRecordingFor:a]; }]];
             }
             if (a.type == ACActionTypeFindText) {
+                [ac addAction:[UIAlertAction actionWithTitle:@"框选文字图案（中文认不出时用这个）"
+                    style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
+                        commitFields();
+                        [ac dismissViewControllerAnimated:YES completion:^{
+                            [weak pickRect:^(CGRect r) {
+                                [weak captureTemplateInRect:r forAction:a index:idx];
+                            }];
+                        }];
+                    }]];
+                [ac addAction:[UIAlertAction actionWithTitle:@"图案测试（看相似度）"
+                    style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
+                        commitFields();
+                        if (!a.imageBase64.count) {
+                            [[ACFloatingPanel shared] flashToast:@"先点「框选文字图案」框一张"];
+                            return;
+                        }
+                        [weak testRecognitionForAction:a index:idx alert:ac specCount:spec];
+                    }]];
+                [ac addAction:[UIAlertAction actionWithTitle:
+                    [NSString stringWithFormat:@"查看文字图案（%lu 张）",
+                     (unsigned long)a.imageBase64.count] style:UIAlertActionStyleDefault
+                    handler:^(UIAlertAction *t) {
+                        commitFields();
+                        [ac dismissViewControllerAnimated:YES completion:^{
+                            [weak previewTemplatesFor:a index:idx];
+                        }];
+                    }]];
+                [ac addAction:[UIAlertAction actionWithTitle:@"清空文字图案（恢复 OCR）"
+                    style:UIAlertActionStyleDestructive handler:^(UIAlertAction *t) {
+                        [a.imageBase64 removeAllObjects];
+                        [[ACConfig shared] saveCurrentIfNeeded];
+                        [weak editActionFull:a index:idx];
+                    }]];
                 [ac addAction:[UIAlertAction actionWithTitle:@"屏幕框选识别区域（提高识别率）"
                     style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
                         commitFields();
@@ -1655,11 +1688,16 @@ static NSArray *ACColorsFromString(NSString *s) {
                 ACRecognition *r = [ACRecognition shared];
                 NSMutableString *m = [NSMutableString string];
 
-                if (a.type == ACActionTypeFindImage) {
+                BOOL textByImage = (a.type == ACActionTypeFindText && a.imageBase64.count);
+                if (a.type == ACActionTypeFindImage || textByImage) {
+                    // 识字动作走图案通道时执行阈值固定 0.70，测试必须用同一个值
+                    double sim = textByImage ? 0.70 : a.similarity;
+                    // 文字图案走全屏搜索，别用 OCR 裁剪区把匹配锁死
+                    NSArray<NSValue *> *searchRegions = textByImage ? nil : a.regions;
                     double best = 0;
-                    NSArray<ACHit *> *hits = [r matchImages:a.imageBase64 regions:a.regions
-                                                 similarity:a.similarity image:shot bestScoreOut:&best];
-                    [m appendString:@"识图测试\n\n"];
+                    NSArray<ACHit *> *hits = [r matchImages:a.imageBase64 regions:searchRegions
+                                                 similarity:sim image:shot bestScoreOut:&best];
+                    [m appendString:textByImage ? @"文字图案测试（不依赖 OCR）\n\n" : @"识图测试\n\n"];
                     [m appendFormat:@"模板：%lu 张\n", (unsigned long)a.imageBase64.count];
                     NSInteger i = 0;
                     for (NSString *b64 in a.imageBase64) {
@@ -1669,8 +1707,10 @@ static NSArray *ACColorsFromString(NSString *s) {
                         [m appendFormat:@"  #%ld  %.0f×%.0f px\n", (long)++i,
                          t ? t.size.width : 0, t ? t.size.height : 0];
                     }
-                    [m appendFormat:@"搜索范围：%@\n", a.regions.count ? @"限定区域" : @"全屏"];
-                    [m appendFormat:@"当前阈值：%.2f\n", a.similarity];
+                    [m appendFormat:@"搜索范围：%@\n",
+                        textByImage ? @"全屏" : (a.regions.count ? @"限定区域" : @"全屏")];
+                    [m appendFormat:@"当前阈值：%.2f%@\n", sim,
+                        textByImage ? @"（执行时同值）" : @""];
                     [m appendFormat:@"全屏最佳相似度：%.3f\n", best];
                     [m appendFormat:@"命中：%lu 处\n", (unsigned long)hits.count];
                     for (ACHit *h in hits)
@@ -1686,6 +1726,9 @@ static NSArray *ACColorsFromString(NSString *s) {
                         [m appendString:@"当前屏幕上没有相似图案。\n"
                                         @"先让 App 停在能看到目标图案的页面再测；\n"
                                         @"或重新框选模板（图案别太小、别只框纯色）。"];
+                    } else if (textByImage) {
+                        [m appendString:@"差一点命中：重新框一次文字图案，框紧一点、带上完整文字；\n"
+                                        @"或先清空图案只留 OCR 区域再测。"];
                     } else {
                         [m appendFormat:@"找得到但差一点：把②相似度降到 %.2f 再试。\n"
                                         @"建议阈值比最佳分数低 0.05 左右。",
@@ -1774,6 +1817,9 @@ static NSArray *ACColorsFromString(NSString *s) {
     [m appendFormat:@"识别区域：%@\n",
         a.regions.count ? [NSString stringWithFormat:@"%lu 块（已裁剪放大）", (unsigned long)a.regions.count]
                         : @"全屏（建议框选大致区域提高识别率）"];
+    if (a.imageBase64.count)
+        [m appendFormat:@"文字图案：%lu 张（实际执行走图案匹配，不依赖 OCR）\n",
+         (unsigned long)a.imageBase64.count];
     [m appendFormat:@"最低置信度：%.2f（上限 0.30）\n", a.similarity];
     [m appendFormat:@"%@\n", [ACRecognition shared].lastCaptureInfo ?: @"（没有截图记录）"];
     [m appendFormat:@"%@\n\n", [ACRecognition shared].lastOCRInfo ?: @"（没有 OCR 档位记录）"];
@@ -1793,8 +1839,9 @@ static NSArray *ACColorsFromString(NSString *s) {
     }
     if (lines.count > 20) [m appendFormat:@"  …还有 %lu 行\n", (unsigned long)(lines.count - 20)];
     [m appendString:@"\n照着「认到的文字」改 ① 的关键词最准。"];
+    [m appendString:@"\n中文认不出时，用编辑里的「框选文字图案」改走图案匹配（不依赖 OCR）。"];
     if (a.regions.count == 0)
-        [m appendString:@"\n认不到中文时，先在编辑里「屏幕框选识别区域」框住目标文字。"];
+        [m appendString:@"\n也可先「屏幕框选识别区域」框住目标文字再测。"];
 
     UIAlertController *r = [UIAlertController alertControllerWithTitle:@"识字测试结果"
         message:m preferredStyle:UIAlertControllerStyleAlert];
