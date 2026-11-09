@@ -372,25 +372,19 @@ static BOOL ACContainsChinese(NSString *s) {
     return req;
 }
 
-// 按设备实际支持的语言设置 recognitionLanguages：写死 zh-Hans 在部分 iOS 16.x
-// 上正是 NN 错误的诱因，先问 Vision 支持的列表再挑。
+// 中文档显式指定简体中文 + 英文。个别系统版本不认这组语言时 setter 会抛异常，
+// 捕获后保持系统默认语言，由后面的「默认语言」档继续兜底。
+// 注：不调用 supportedRecognitionLanguages... 系列类方法 —— 不同 Xcode SDK 里
+// 这个方法签名带不带 revision: 不一样，直接引用会在 CI 上报 no known class method。
 static VNRecognizeTextRequest *ACMakeOCRRequest(BOOL accurate, BOOL correction, BOOL chinese) {
     VNRecognizeTextRequest *r = [[VNRecognizeTextRequest alloc] init];
     r.recognitionLevel = accurate ? VNRequestTextRecognitionLevelAccurate
                                   : VNRequestTextRecognitionLevelFast;
     r.usesLanguageCorrection = correction;
     if (chinese) {
-        @try {
-            NSArray<NSString *> *supported = [VNRecognizeTextRequest
-                supportedRecognitionLanguagesForTextRecognitionLevel:r.recognitionLevel
-                error:nil];
-            NSMutableArray<NSString *> *want = [NSMutableArray array];
-            for (NSString *l in @[@"zh-Hans", @"en-US"]) {
-                if (!supported.count || [supported containsObject:l]) [want addObject:l];
-            }
-            if (want.count) r.recognitionLanguages = want;
-        } @catch (NSException *e) {
-            ACLog(@"设置 OCR 语言失败: %@", e.reason);
+        @try { r.recognitionLanguages = @[@"zh-Hans", @"en-US"]; }
+        @catch (NSException *e) {
+            ACLog(@"设置 OCR 语言失败，退回系统默认语言: %@", e.reason);
         }
     }
     return r;
