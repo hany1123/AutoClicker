@@ -64,20 +64,29 @@ jobs:
       - name: 去掉 Substrate 依赖并校验
         run: |
           set -e
+          # 版本号统一从 VERSION 读取；每次升级只改这一个文件，旧版本产物不会被覆盖
+          V=$(cat VERSION | tr -d '[:space:]')
+          echo "AC_VERSION=$V" >> "$GITHUB_ENV"
+          echo "本次交付版本：$V"
+          FULL="out/AutoClicker_${V}.dylib"
+          NOHOOK="out/AutoClicker_NoHooks_${V}.dylib"
+          PROBE="out/AutoClicker_Probe_${V}.dylib"
           echo "================ 依赖清理 ================"
-          python3 tools/strip_substrate.py out/AC_Full_raw.dylib    -o out/LBB5AutoClicker.dylib
-          python3 tools/strip_substrate.py out/AC_NoHooks_raw.dylib -o out/AC_NoHooks.dylib
-          python3 tools/strip_substrate.py out/ACProbe_raw.dylib    -o out/ACProbe.dylib
+          # strip_substrate.py 用输出文件 basename 重写 LC_ID_DYLIB，
+          # 所以最终文件名（无 LBB5 + 带版本号）会直接写进 install name
+          python3 tools/strip_substrate.py out/AC_Full_raw.dylib    -o "$FULL"
+          python3 tools/strip_substrate.py out/AC_NoHooks_raw.dylib -o "$NOHOOK"
+          python3 tools/strip_substrate.py out/ACProbe_raw.dylib    -o "$PROBE"
           echo "================ 重签 ================"
-          for f in out/LBB5AutoClicker.dylib out/AC_NoHooks.dylib out/ACProbe.dylib; do
+          for f in "$FULL" "$NOHOOK" "$PROBE"; do
             ldid -S "$f"
           done
           echo "================ 依赖复核 ================"
-          for f in out/LBB5AutoClicker.dylib out/AC_NoHooks.dylib out/ACProbe.dylib; do
+          for f in "$FULL" "$NOHOOK" "$PROBE"; do
             python3 tools/strip_substrate.py "$f" --report
           done
           echo "================ 指纹字符串扫描 ================"
-          for f in out/LBB5AutoClicker.dylib out/AC_NoHooks.dylib out/ACProbe.dylib; do
+          for f in "$FULL" "$NOHOOK" "$PROBE"; do
             echo "== $f =="
             # strings 只扫 section，扫不到 header 区；header 区的字节级断言
             # 由 strip_substrate.py 负责（残留会直接让本步骤失败）
@@ -101,19 +110,25 @@ jobs:
         run: |
           # deb 是次要交付，解包失败也不能阻断三个裸 dylib
           set +e
+          V="${AC_VERSION:-v1}"
           if command -v dpkg-deb >/dev/null 2>&1 && ls out/deb/*.deb >/dev/null 2>&1; then
             for deb in out/deb/*.deb; do
               rm -rf /tmp/acdeb
               dpkg-deb -R "$deb" /tmp/acdeb
               found=$(find /tmp/acdeb -name 'LBB5AutoClicker.dylib' | head -1)
               if [ -n "$found" ]; then
-                cp out/LBB5AutoClicker.dylib "$found"
-                ldid -S "$found"
+                dir=$(dirname "$found")
+                cp "out/AutoClicker_${V}.dylib" "$dir/AutoClicker_${V}.dylib"
+                ldid -S "$dir/AutoClicker_${V}.dylib"
+                rm -f "$found"
+                plist=$(find /tmp/acdeb -name 'LBB5AutoClicker.plist' | head -1)
+                if [ -n "$plist" ]; then mv "$plist" "$dir/AutoClicker_${V}.plist"; fi
               fi
               rm -f "$deb"
-              dpkg-deb -b /tmp/acdeb "$deb"
+              dpkg-deb -b /tmp/acdeb "out/deb/AutoClicker_${V}.deb"
             done
             echo "deb 已同步为去 Substrate 版本"
+            ls -l out/deb/
           else
             echo "跳过 deb 后处理（巨魔注入请直接用裸 dylib）"
           fi
@@ -122,26 +137,26 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: AC-Full
-          path: out/LBB5AutoClicker.dylib
+          path: out/AutoClicker_v*.dylib
           if-no-files-found: error
 
       - name: 上传 B / 无系统 hook 版
         uses: actions/upload-artifact@v4
         with:
           name: AC-NoHooks
-          path: out/AC_NoHooks.dylib
+          path: out/AutoClicker_NoHooks_v*.dylib
           if-no-files-found: error
 
       - name: 上传 C / 空探针
         uses: actions/upload-artifact@v4
         with:
           name: AC-Probe
-          path: out/ACProbe.dylib
+          path: out/AutoClicker_Probe_v*.dylib
           if-no-files-found: error
 
       - name: 上传 deb
         uses: actions/upload-artifact@v4
         with:
           name: AC-deb
-          path: out/deb/*.deb
+          path: out/deb/AutoClicker_v*.deb
           if-no-files-found: warn

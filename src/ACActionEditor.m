@@ -1811,92 +1811,113 @@ static NSArray *ACColorsFromString(NSString *s) {
 
 - (void)showOCRResult:(NSArray<ACHit *> *)hits lines:(NSArray<NSString *> *)lines
                 error:(NSString *)err action:(ACAction *)a index:(NSInteger)idx {
-    NSMutableString *m = [NSMutableString string];
-    [m appendFormat:@"关键词：%@\n", [a.texts componentsJoinedByString:@"  /  "] ?: @"（空）"];
-    [m appendFormat:@"档位：%@（按中文结果选档）\n", a.preciseText ? @"精确优先" : @"快速优先"];
-    [m appendFormat:@"识别区域：%@\n",
-        a.regions.count ? [NSString stringWithFormat:@"%lu 块（先试裁剪，认不到中文自动回退全屏）", (unsigned long)a.regions.count]
-                        : @"全屏（推荐；框选仅用于排除干扰）"];
+    __weak typeof(self) weak = self;
+    ACRecognition *rec = [ACRecognition shared];
+    UIViewController *hostVC = _host.rootViewController;
+    NSString *ocrInfo = rec.lastOCRInfo ?: @"（没有 OCR 档位记录）";
+    NSString *capInfo = rec.lastCaptureInfo ?: @"（没有截图记录）";
+
+    // 完整诊断：只进「详细诊断」和剪贴板，不占主弹窗版面
+    NSMutableString *detail = [NSMutableString string];
+    [detail appendFormat:@"关键词：%@\n", [a.texts componentsJoinedByString:@"  /  "] ?: @"（空）"];
+    [detail appendFormat:@"档位：%@\n", a.preciseText ? @"精确优先" : @"快速优先"];
+    [detail appendFormat:@"识别区域：%@\n",
+        a.regions.count ? [NSString stringWithFormat:@"%lu 块", (unsigned long)a.regions.count] : @"全屏"];
     if (a.imageBase64.count)
-        [m appendFormat:@"文字图案：%lu 张（实际执行走图案匹配，不依赖 OCR）\n",
+        [detail appendFormat:@"文字图案：%lu 张（走图案匹配，不依赖 OCR）\n",
          (unsigned long)a.imageBase64.count];
-    [m appendFormat:@"最低置信度：%.2f（上限 0.30）\n", a.similarity];
-    [m appendFormat:@"%@\n", [ACRecognition shared].lastCaptureInfo ?: @"（没有截图记录）"];
-    [m appendFormat:@"%@\n\n", [ACRecognition shared].lastOCRInfo ?: @"（没有 OCR 档位记录）"];
-    if (err.length) [m appendFormat:@"错误：%@\n\n", err];
-    [m appendFormat:@"命中 %lu 处\n", (unsigned long)hits.count];
-    for (ACHit *h in hits) {
-        [m appendFormat:@"  · %@ @(%.0f, %.0f) 置信%.2f\n",
+    [detail appendFormat:@"最低置信度：%.2f\n", a.similarity];
+    [detail appendFormat:@"%@\n%@\n", capInfo, ocrInfo];
+    if (err.length) [detail appendFormat:@"错误：%@\n", err];
+    [detail appendFormat:@"\n命中 %lu 处\n", (unsigned long)hits.count];
+    for (ACHit *h in hits)
+        [detail appendFormat:@"  · %@ @(%.0f, %.0f) 置信%.2f\n",
          h.text ?: @"", h.center.x, h.center.y, h.score];
+    [detail appendFormat:@"\n认到 %lu 行：\n", (unsigned long)lines.count];
+    NSInteger di = 0;
+    for (NSString *l in lines) { if (di++ >= 30) break; [detail appendFormat:@"  %@\n", l]; }
+
+    // 主弹窗只留结果和一句关键提示
+    BOOL needZh = NO;
+    for (NSString *t in a.texts) {
+        for (NSUInteger k = 0; k < t.length; k++) {
+            if ([t characterAtIndex:k] > 0x2e80) { needZh = YES; break; }
+        }
+        if (needZh) break;
     }
-    [m appendFormat:@"\n 屏幕上一共认到 %lu 行文字：\n", (unsigned long)lines.count];
-    if (!lines.count)
-        [m appendString:@"  （一行都没认到：请确认屏幕停在目标页面、且插件面板已收起）\n"];
+    BOOL zhZero = [ocrInfo containsString:@"（中文 0 行）"];
+    NSMutableString *brief = [NSMutableString string];
+    [brief appendFormat:@"命中 %lu 处 · 认到 %lu 行\n\n认到的文字：\n",
+        (unsigned long)hits.count, (unsigned long)lines.count];
+    if (!lines.count) [brief appendString:@"  （没认到）\n"];
     NSInteger i = 0;
-    for (NSString *l in lines) {
-        if (i++ >= 20) break;
-        [m appendFormat:@"  %@\n", l];
-    }
-    if (lines.count > 20) [m appendFormat:@"  …还有 %lu 行\n", (unsigned long)(lines.count - 20)];
-    [m appendString:@"\n照着「认到的文字」改 ① 的关键词最准。"];
-    [m appendString:@"\n中文认不出时：先「清空识别区域」改全屏再测；仍不行用「框选文字图案」改走图案匹配（不依赖 OCR）。"];
-    if (a.regions.count == 0)
-        [m appendString:@"\n确有干扰才用「屏幕框选识别区域」，框大一点，别只框一小条。"];
-    NSString *capInfo = [ACRecognition shared].lastCaptureInfo ?: @"";
-    NSRange br = [capInfo rangeOfString:@"亮度均值 "];
-    if (br.location != NSNotFound) {
-        CGFloat lum = (CGFloat)[[capInfo substringFromIndex:NSMaxRange(br)] floatValue];
-        if (lum > 0 && lum < 80)
-            [m appendString:@"\n本次画面偏暗（亮度均值 < 80）：暗底 / 艺术字会明显拉低中文识别率。"];
-    }
-    if ([ACRecognition shared].lastEnhancedImage)
-        [m appendString:@"\n暗画面已自动做增强 / 二值化，在「查看本次截图」里可对照处理前后。"];
+    for (NSString *l in lines) { if (i++ >= 8) break; [brief appendFormat:@"  %@\n", l]; }
+    if (lines.count > 8) [brief appendFormat:@"  …还有 %lu 行\n", (unsigned long)(lines.count - 8)];
+    if (err.length) [brief appendFormat:@"\n错误：%@\n", err];
+    if (needZh && zhZero)
+        [brief appendString:@"\n中文没认出，请改走「框选文字图案」。"];
+    else if (!hits.count)
+        [brief appendString:@"\n照着「认到的文字」改关键词最准。"];
 
     UIAlertController *r = [UIAlertController alertControllerWithTitle:@"识字测试结果"
-        message:m preferredStyle:UIAlertControllerStyleAlert];
-    [r addAction:[UIAlertAction actionWithTitle:@"复制结果" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *x) { [UIPasteboard generalPasteboard].string = m; }]];
-    __weak typeof(self) weak = self;
-    [r addAction:[UIAlertAction actionWithTitle:@"查看本次截图 / 识别区域图"
+        message:brief preferredStyle:UIAlertControllerStyleAlert];
+    __weak UIAlertController *weakAlert = r;
+
+    // 中文 0 行且还没框过文字图案时，直接给一键入口，省得回菜单找
+    if (needZh && zhZero && !a.imageBase64.count) {
+        [r addAction:[UIAlertAction actionWithTitle:@"改走图案匹配（框选文字）"
+            style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+                [weakAlert dismissViewControllerAnimated:YES completion:^{
+                    [weak pickRect:^(CGRect rect) {
+                        [weak captureTemplateInRect:rect forAction:a index:idx];
+                    }];
+                }];
+            }]];
+    }
+    [r addAction:[UIAlertAction actionWithTitle:@"查看截图"
         style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
             NSMutableArray<UIImage *> *imgs = [NSMutableArray array];
             NSMutableArray<NSString *> *titles = [NSMutableArray array];
-            UIImage *full = [ACRecognition shared].lastCaptureImage;
-            UIImage *ocr = [ACRecognition shared].lastOCRImage;
-            if (full) {
-                [imgs addObject:full];
-                [titles addObject:[NSString stringWithFormat:@"全屏截图 %.0f×%.0f px · %@",
-                    full.size.width, full.size.height,
-                    [ACRecognition shared].lastCaptureInfo ?: @""]];
-            }
-            if (ocr) {
-                [imgs addObject:ocr];
-                [titles addObject:[NSString stringWithFormat:
-                    @"最终选中的 OCR 输入图 %.0f×%.0f px（裁剪 / 全屏 / 增强 / 二值之一）",
-                    ocr.size.width, ocr.size.height]];
-            }
-            UIImage *enh = [ACRecognition shared].lastEnhancedImage;
-            UIImage *bin = [ACRecognition shared].lastBinaryImage;
-            if (enh) {
-                [imgs addObject:enh];
-                [titles addObject:@"暗画面增强图：灰度 + 对比度拉伸 + 提亮"];
-            }
-            if (bin) {
-                [imgs addObject:bin];
-                [titles addObject:@"暗画面二值图：Otsu 自适应阈值，暗底自动反色成白底黑字"];
-            }
+            UIImage *full = rec.lastCaptureImage;
+            UIImage *ocr = rec.lastOCRImage;
+            if (full) { [imgs addObject:full]; [titles addObject:@"全屏截图"]; }
+            if (ocr)  { [imgs addObject:ocr];  [titles addObject:@"OCR 实际输入"]; }
+            UIImage *enh = rec.lastEnhancedImage;
+            UIImage *bin = rec.lastBinaryImage;
+            if (enh) { [imgs addObject:enh]; [titles addObject:@"增强图"]; }
+            if (bin) { [imgs addObject:bin]; [titles addObject:@"二值图"]; }
             if (!imgs.count) {
                 [[ACFloatingPanel shared] flashToast:@"没有可用的截图"];
                 return;
             }
-            [weak showImagePreview:imgs titles:titles
-                heading:@"对照看：全屏画面 / OCR 实际输入 / 预处理结果"
+            [weak showImagePreview:imgs titles:titles heading:@"截图对照"
                 onClose:^{ [weak showOCRResult:hits lines:lines error:err action:a index:idx]; }];
+        }]];
+    [r addAction:[UIAlertAction actionWithTitle:@"详细诊断"
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            [weakAlert dismissViewControllerAnimated:YES completion:^{
+                UIAlertController *d = [UIAlertController alertControllerWithTitle:@"完整诊断"
+                    message:detail preferredStyle:UIAlertControllerStyleAlert];
+                __weak UIAlertController *weakD = d;
+                [d addAction:[UIAlertAction actionWithTitle:@"复制全部" style:UIAlertActionStyleDefault
+                    handler:^(UIAlertAction *y) {
+                        [UIPasteboard generalPasteboard].string = detail;
+                        [[ACFloatingPanel shared] flashToast:@"完整诊断已复制"];
+                    }]];
+                [d addAction:[UIAlertAction actionWithTitle:@"返回" style:UIAlertActionStyleDefault
+                    handler:^(UIAlertAction *y) {
+                        [weakD dismissViewControllerAnimated:YES completion:^{
+                            [weak showOCRResult:hits lines:lines error:err action:a index:idx];
+                        }];
+                    }]];
+                [d addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+                [hostVC presentViewController:d animated:YES completion:nil];
+            }];
         }]];
     [r addAction:[UIAlertAction actionWithTitle:@"返回编辑" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *x) { [weak editActionFull:a index:idx]; }]];
     [r addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
-    [_host.rootViewController presentViewController:r animated:YES completion:nil];
+    [hostVC presentViewController:r animated:YES completion:nil];
 }
 
 #pragma mark - 录制流程
