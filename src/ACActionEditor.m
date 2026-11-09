@@ -290,17 +290,17 @@ static UIColor *ACTypeColor(ACActionType t) {
     return ACBlue;
 }
 
-// 右侧同时提示「≡可长按拖动」和「›点一下编辑」
+// 右侧同时提示「可长按拖动」和「点一下编辑」
 static UIView *ACAccessoryView(void) {
     UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 44, 30)];
     UILabel *grip = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 20, 30)];
-    grip.text = @"≡";
+    grip.text = @"=";
     grip.font = [UIFont systemFontOfSize:17];
     grip.textColor = [UIColor colorWithWhite:0.75 alpha:1];
     grip.textAlignment = NSTextAlignmentCenter;
     [v addSubview:grip];
     UILabel *arrow = [[UILabel alloc] initWithFrame:CGRectMake(20, 0, 18, 30)];
-    arrow.text = @"›";
+    arrow.text = @">";
     arrow.font = [UIFont systemFontOfSize:22];
     arrow.textColor = [UIColor colorWithWhite:0.78 alpha:1];
     arrow.textAlignment = NSTextAlignmentCenter;
@@ -422,13 +422,13 @@ static UIView *ACAccessoryView(void) {
     __weak typeof(self) weak = self;
 
     UIContextualAction *top = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
-        title:@"⏫ 置顶" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+        title:@"置顶" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
             [weak moveToTop:idx]; done(YES);
         }];
     top.backgroundColor = ACGold;
 
     UIContextualAction *bottom = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal
-        title:@"⏬ 置底" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+        title:@"置底" handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
             [weak moveToBottom:idx]; done(YES);
         }];
     bottom.backgroundColor = [UIColor colorWithRed:0.35 green:0.30 blue:0.22 alpha:1];
@@ -508,7 +508,7 @@ static UIView *ACAccessoryView(void) {
     [arr insertObject:a atIndex:0];
     [[ACConfig shared] saveCurrentIfNeeded];
     [self reload];
-    [[ACFloatingPanel shared] flashToast:@"⏫ 已置顶"];
+    [[ACFloatingPanel shared] flashToast:@"已置顶"];
 }
 
 - (void)moveToBottom:(NSInteger)idx {
@@ -519,7 +519,7 @@ static UIView *ACAccessoryView(void) {
     [arr addObject:a];
     [[ACConfig shared] saveCurrentIfNeeded];
     [self reload];
-    [[ACFloatingPanel shared] flashToast:@"⏬ 已置底"];
+    [[ACFloatingPanel shared] flashToast:@"已置底"];
 }
 
 #pragma mark - 长按拖动排序（快照跟随手指，实时换位，松手即保存）
@@ -921,7 +921,7 @@ static UIView *ACAccessoryView(void) {
                 NSInteger idx = (NSInteger)[self currentActions].count - 1;
                 [weak reload];
                 if (a.type == ACActionTypeRecord) [weak startRecordingFor:a];
-                else [weak editActionFull:a index:idx];   // ★ 完整编辑器（含手机端框选识图/取色）
+                else [weak editActionFull:a index:idx];   // 完整编辑器（含手机端框选识图/取色）
             }]];
     }
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -1509,7 +1509,7 @@ static NSArray *ACColorsFromString(NSString *s) {
     [w addSubview:lb];
     UIButton *stop = [UIButton buttonWithType:UIButtonTypeSystem];
     stop.frame = CGRectMake(b.size.width - 140, 12, 124, 40);
-    [stop setTitle:@"⏹ 停止录制" forState:UIControlStateNormal];
+    [stop setTitle:@"停止录制" forState:UIControlStateNormal];
     [stop setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [stop setTitleColor:[UIColor colorWithWhite:0.9 alpha:1] forState:UIControlStateHighlighted];
     stop.titleLabel.font = [UIFont boldSystemFontOfSize:14];

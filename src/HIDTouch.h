@@ -3,7 +3,7 @@
 //
 //  通道 0（进程内触摸）：构造 UITouch/UIEvent 走 sendEvent:。老方案，新系统上可能无效。
 //  通道 1（全局 HID）  ：IOHIDEventSystemClientDispatchEvent，需要系统权限，巨魔沙盒大概率无效。
-//  通道 2（HID 入队★推荐）：IOHIDEvent 构造 + BKSHIDEventSetDigitizerInfo(绑定窗口 contextId)
+//  通道 2（HID 入队，推荐）：IOHIDEvent 构造 + BKSHIDEventSetDigitizerInfo(绑定窗口 contextId)
 //                          + [UIApplication _enqueueHIDEvent:] —— 原版「老贝贝连点器」同款。
 //
 #import "ACCommon.h"

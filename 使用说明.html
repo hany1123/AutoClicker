@@ -79,7 +79,7 @@
     <div class="kpi"><b>0</b><span>第三方依赖（OpenCV 换成 CoreGraphics + Vision）</span></div>
     <div class="kpi"><b>1</b><span>新增核心模块 ACAutoStart</span></div>
   </div>
-  <div class="danger"><b>⚠️ 关于交付形态：</b>当前是 Windows 环境，无法交叉编译 iOS arm64 的 Mach-O，所以交付的是<b>完整源码工程</b>，不是可直接安装的 .dylib/.deb。工程内已附一条命令的编译脚本与 GitHub Actions 工作流，推到仓库即可自动产出 .deb。</div>
+  <div class="danger"><b>注意： 关于交付形态：</b>当前是 Windows 环境，无法交叉编译 iOS arm64 的 Mach-O，所以交付的是<b>完整源码工程</b>，不是可直接安装的 .dylib/.deb。工程内已附一条命令的编译脚本与 GitHub Actions 工作流，推到仓库即可自动产出 .deb。</div>
 </div>
 
 <h2><span class="num">2</span>原版逆向结果</h2>
@@ -102,15 +102,15 @@
 <div class="card">
   <table>
     <tr><th>能力</th><th>原版</th><th>本工程</th><th>说明</th></tr>
-    <tr><td>点击 / 双击 / 长按 / 滑动</td><td>✅</td><td>✅</td><td>坐标、按下时长、次数、每次等待、多点列表、滑动步数与时长（即自定义速度）</td></tr>
-    <tr><td>识图 / 识色 / 识字</td><td>✅ OpenCV + Vision</td><td>✅ 自研</td><td>识图用灰度 NCC 模板匹配，识色用像素采样容差，识字用 Vision OCR；命中后点目标并执行「成功动作」</td></tr>
-    <tr><td>等待 / 录制回放</td><td>✅</td><td>✅</td><td>hook <code>sendEvent:</code> 录制，支持回放倍速</td></tr>
-    <tr><td>整体执行器</td><td>✅</td><td>✅</td><td>串行队列、整体次数（0=无限）、可取消等待、嵌套成功动作（限深 4 层）</td></tr>
-    <tr><td>悬浮球 / 菜单 / 轨迹</td><td>✅</td><td>✅</td><td>拖动、边缘吸附、方形/圆形、自定义图标、圆环与文本轨迹、命中框</td></tr>
-    <tr><td>脚本管理 / 自动保存</td><td>✅</td><td>✅</td><td><b>JSON 字段名沿用原版中文属性名</b>，原版导出的脚本可直接加载</td></tr>
-    <tr><td>设置项全集</td><td>✅</td><td>✅</td><td>防录屏、广告加速、拦截跳转、自动关闭弹窗、悬浮球、轨迹、定时启停、音量键停止</td></tr>
-    <tr><td>全局 HID 注入</td><td>✅</td><td>✅ 可选</td><td>dlsym 动态解析，不硬链接私有 framework；默认走更稳的进程内通道</td></tr>
-    <tr><td><b>随软件启动自动执行</b></td><td>❌</td><td><span class="tag new">新增</span></td><td>见下一节</td></tr>
+    <tr><td>点击 / 双击 / 长按 / 滑动</td><td>支持</td><td>支持</td><td>坐标、按下时长、次数、每次等待、多点列表、滑动步数与时长（即自定义速度）</td></tr>
+    <tr><td>识图 / 识色 / 识字</td><td>支持 OpenCV + Vision</td><td>支持 自研</td><td>识图用灰度 NCC 模板匹配，识色用像素采样容差，识字用 Vision OCR；命中后点目标并执行「成功动作」</td></tr>
+    <tr><td>等待 / 录制回放</td><td>支持</td><td>支持</td><td>hook <code>sendEvent:</code> 录制，支持回放倍速</td></tr>
+    <tr><td>整体执行器</td><td>支持</td><td>支持</td><td>串行队列、整体次数（0=无限）、可取消等待、嵌套成功动作（限深 4 层）</td></tr>
+    <tr><td>悬浮球 / 菜单 / 轨迹</td><td>支持</td><td>支持</td><td>拖动、边缘吸附、方形/圆形、自定义图标、圆环与文本轨迹、命中框</td></tr>
+    <tr><td>脚本管理 / 自动保存</td><td>支持</td><td>支持</td><td><b>JSON 字段名沿用原版中文属性名</b>，原版导出的脚本可直接加载</td></tr>
+    <tr><td>设置项全集</td><td>支持</td><td>支持</td><td>防录屏、广告加速、拦截跳转、自动关闭弹窗、悬浮球、轨迹、定时启停、音量键停止</td></tr>
+    <tr><td>全局 HID 注入</td><td>支持</td><td>支持 可选</td><td>dlsym 动态解析，不硬链接私有 framework；默认走更稳的进程内通道</td></tr>
+    <tr><td><b>随软件启动自动执行</b></td><td>不支持</td><td><span class="tag new">新增</span></td><td>见下一节</td></tr>
   </table>
 </div>
 

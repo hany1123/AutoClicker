@@ -134,9 +134,9 @@
         r.running = NO;
         r.currentRound = 0;
         [r postState];
-        [[ACFloatingPanel shared] flashToast:@"⏹ 已急停（点击全部停止）"];
+        [[ACFloatingPanel shared] flashToast:@"已急停（点击全部停止）"];
     });
-    ACLog(@"⏹ 全局急停已触发");
+    ACLog(@"全局急停已触发");
 }
 
 // 桥接模式监视：轮询原版执行器的「正在执行」状态，直到它跑完或被我们叫停
@@ -207,7 +207,7 @@
                 dispatch_async(dispatch_get_main_queue(), ^{
                     [ACTaskRunner emergencyStop];
                     [[ACFloatingPanel shared] flashToast:
-                        [NSString stringWithFormat:@"⏹ 检测到「%@」自动停止", hitText ?: @"关键词"]];
+                        [NSString stringWithFormat:@"检测到「%@」自动停止", hitText ?: @"关键词"]];
                 });
                 break;
             }

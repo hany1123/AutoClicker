@@ -79,7 +79,7 @@ static NSString * const kACNotifySettingsChanged = @"LBB5_设置变更通知";
 
 // ---------- 分层诊断（定义在 ACEntry.m / HIDTouch.m）----------
 // 测试按钮置一个 2.5 秒的观察窗口；sendEvent hook 在窗口内收到触摸 = 事件到达 UIKit
-// 注：AC_NO_SYSTEM_HOOKS 变体不安装该 hook，诊断恒为 ✗
+// 注：AC_NO_SYSTEM_HOOKS 变体不安装该 hook，诊断恒为否
 extern BOOL   gACDiagTouchReached;   // 定义于 ACEntry.m
 extern double gACDiagDeadline;
 

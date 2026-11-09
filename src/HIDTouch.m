@@ -161,7 +161,7 @@ static const uint64_t kACSenderID = 0xdefacedbeeffece5ULL;
 
     BOOL canEnqueue = [[UIApplication sharedApplication] respondsToSelector:@selector(_enqueueHIDEvent:)];
     ACLog(@"注入能力：HID入队=%@ 全局派发=%@ UITouch=可用",
-          canEnqueue ? @"✓" : @"✗", _resolved ? @"✓" : @"✗");
+          canEnqueue ? @"是" : @"否", _resolved ? @"是" : @"否");
 }
 
 - (UIApplication *)_app { return [UIApplication sharedApplication]; }

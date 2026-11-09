@@ -50,7 +50,7 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
          self.acAllowKey ? @"编辑窗" : @"悬浮窗", point.x, point.y,
          result ? NSStringFromClass([result class]) : @"nil→下层窗口"];
     }
-    return result;   // ★ 关键：绝不返回 self
+    return result;   // 关键：绝不返回 self
 }
 @end
 
@@ -270,7 +270,7 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         _ball.imageView.contentMode = UIViewContentModeScaleAspectFill;
     } else {
         [_ball setImage:nil forState:UIControlStateNormal];
-        [_ball setTitle:running ? @"■" : @"" forState:UIControlStateNormal];
+        [_ball setTitle:running ? @"停" : @"" forState:UIControlStateNormal];
     }
 }
 
@@ -568,10 +568,10 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         }
         self->_status.text = text;
         self->_status.hidden = (text.length == 0);
-        [self applyBallLook];   // 长条状态下不要被覆盖成 ▶/■
+        [self applyBallLook];   // 长条状态下不要被覆盖成停止/开始标记
         if (self->_menuShown) {
             UIButton *b = [self->_menu viewWithTag:100];
-            [b setTitle:runner.running ? @"■  停止执行" : @"开始执行" forState:UIControlStateNormal];
+            [b setTitle:runner.running ? @"停止执行" : @"开始执行" forState:UIControlStateNormal];
         }
     });
 }

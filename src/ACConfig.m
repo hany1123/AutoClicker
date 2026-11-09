@@ -338,7 +338,7 @@ AC_STR_PROP(_defaultScriptName,     DefaultScriptName,     kACKeyDefaultScript)
     [self writeBuiltinDemoScript];
 }
 
-// 设置页「♻️ 重置示范脚本」：强制覆盖写入并载入为当前配置。
+// 设置页「重置示范脚本」：强制覆盖写入并载入为当前配置。
 // 旧版示范脚本里「精确模式=0 / 相似度=0.80」会让中文识别失效，用这个一键刷新。
 - (void)rebuildBuiltinDemoScript {
     [self writeBuiltinDemoScript];

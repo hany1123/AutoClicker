@@ -62,7 +62,7 @@ static void ACDumpObjectInto(id obj, NSMutableString *out, int depth) {
 
 // 挂钩：原版执行器 开始执行动作列表:整体次数:
 static void ACExecStartImp(id self, SEL _cmd, id actions, NSInteger times) {
-    sACRunningExec = self;   // ★ 捕获原版真正在用的执行器实例
+    sACRunningExec = self;   // 捕获原版真正在用的执行器实例
 
     // 诊断 dump（限制总长度，避免无限增长）
     if (gACOriginalDiag.length < 12000) {
@@ -266,7 +266,7 @@ static void ACSetIfPossible(id obj, NSString *key, id value) {
             ACLog(@"自动执行：把【%@】（%lu 个动作）交给原版执行器 %p，整体 %ld 次",
                   source, (unsigned long)finalActions.count, sACRunningExec, (long)times);
 
-            // ★ 在原版真实实例上调用原版自己的执行方法 = 等价于手按播放
+            // 在原版真实实例上调用原版自己的执行方法 = 等价于手按播放
             void (*msgStart)(id, SEL, id, NSInteger) =
                 (void (*)(id, SEL, id, NSInteger))objc_msgSend;
             msgStart(sACRunningExec,

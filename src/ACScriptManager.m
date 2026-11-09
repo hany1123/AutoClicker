@@ -159,7 +159,7 @@
             isDef ? @"  【默认】" : @""];
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     }
-    // 左侧色条：⭐默认=金 / 🚀自启=绿 / 普通=浅蓝
+    // 左侧色条：默认=金 / 自启=绿 / 普通=浅蓝
     [[c viewWithTag:77] removeFromSuperview];
     if (_names.count) {
         NSString *n = _names[ip.row];
@@ -432,7 +432,7 @@
             [weak toast:[NSString stringWithFormat:@"默认配置 → %@", name]];
             [weak reload];
         }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"○ 取消默认配置" style:UIAlertActionStyleDefault
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消默认配置" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *a) {
             if ([c.defaultScriptName isEqualToString:name]) c.defaultScriptName = @"";
             [weak toast:@"已取消默认配置"];

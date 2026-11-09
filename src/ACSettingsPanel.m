@@ -267,11 +267,11 @@ static char kACFieldKey;
                  (unsigned long)[c scriptNames].count]
         preferredStyle:UIAlertControllerStyleActionSheet];
     if (allowNone) {
-        [ac addAction:[UIAlertAction actionWithTitle:@"○ 不指定（用当前配置）" style:UIAlertActionStyleDefault
+        [ac addAction:[UIAlertAction actionWithTitle:@"不指定（用当前配置）" style:UIAlertActionStyleDefault
             handler:^(UIAlertAction *a) { if (completion) completion(@""); }]];
     }
     for (NSString *n in [c scriptNames]) {
-        NSString *prefix = [n isEqualToString:current] ? @"✓ " : @"   ";
+        NSString *prefix = [n isEqualToString:current] ? @"[当前] " : @"   ";
         [ac addAction:[UIAlertAction actionWithTitle:[prefix stringByAppendingString:n]
             style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { if (completion) completion(n); }]];
     }
@@ -442,7 +442,7 @@ static char kACFieldKey;
                        dispatch_get_main_queue(), ^{
             NSString *diag = [[HIDTouch shared] diagnosticInfo];
             diag = [diag stringByAppendingFormat:@" 到达UIKit=%@",
-                    gACDiagTouchReached ? @"✓" : @"✗"];
+                    gACDiagTouchReached ? @"是" : @"否"];
             [[ACFloatingPanel shared] flashToast:diag];
         });
     }];
@@ -498,7 +498,7 @@ static char kACFieldKey;
     note.textColor = ACPanelMuted;
     note.text = @"【动作】9 种动作（点击/双击/长按/滑动/等待/识图/识色/识字/录制），可屏幕选点、设执行次数与间隔。\n"
                  "【手机端识别】识图用「屏幕框选图案做模板」拖一下截模板；识色用「屏幕取色」点一下自动填坐标和颜色；识字用「识字测试」查看屏幕认到的原文。\n"
-                 "【脚本】另存 / 加载 / 改名 / 删除 / 导入导出；左滑快捷设默认、自启、删除，右滑快速加载；「⭐ 默认配置」启动时自动载入。\n"
+                 "【脚本】另存 / 加载 / 改名 / 删除 / 导入导出；左滑快捷设默认、自启、删除，右滑快速加载；「默认配置」启动时自动载入。\n"
                  "【容错循环】动作没命中会自动重试，仍失败就跳过继续，下一轮从头再来，不会因单个动作停摆。\n"
                  "【自动停止】屏幕出现「自动停止关键词」即全局急停。识字支持 * 通配（解锁第*天，*=1~30）。\n"
                  "【悬浮球】拖到左右边缘停留几秒后收成白色长条，点长条展开；延迟时间可自定义。\n"
