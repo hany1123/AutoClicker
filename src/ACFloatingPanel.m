@@ -235,6 +235,32 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
 
 #pragma mark - 悬浮球外观：普通蓝球 / 贴边白色长条
 
+// 白色箭头图标：代码绘制，不依赖 emoji / 字符 / 外部图片资源，注入任何 App 都能显示。
+// AlwaysOriginal 保证不被 UIButton 的 tintColor 染成别的颜色。
+static UIImage *ACWhiteArrowImage(void) {
+    static UIImage *img = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        CGSize s = CGSizeMake(30, 30);
+        UIGraphicsBeginImageContextWithOptions(s, NO, 0);
+        UIBezierPath *p = [UIBezierPath bezierPath];
+        [p moveToPoint:CGPointMake(3, 10)];
+        [p addLineToPoint:CGPointMake(15, 10)];
+        [p addLineToPoint:CGPointMake(15, 4)];
+        [p addLineToPoint:CGPointMake(28, 15)];
+        [p addLineToPoint:CGPointMake(15, 26)];
+        [p addLineToPoint:CGPointMake(15, 20)];
+        [p addLineToPoint:CGPointMake(3, 20)];
+        [p closePath];
+        [[UIColor whiteColor] setFill];
+        [p fill];
+        UIImage *raw = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+        img = [raw imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    });
+    return img;
+}
+
 // 所有会改 _ball 标题/颜色的地方都走这里，避免长条状态被 applyStyle/updateState 覆盖
 - (void)applyBallLook {
     if (!_ball) return;
@@ -268,9 +294,16 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         [_ball setTitle:@"" forState:UIControlStateNormal];
         [_ball setImage:icon forState:UIControlStateNormal];
         _ball.imageView.contentMode = UIViewContentModeScaleAspectFill;
-    } else {
+        _ball.imageEdgeInsets = UIEdgeInsetsZero;
+    } else if (running) {
         [_ball setImage:nil forState:UIControlStateNormal];
-        [_ball setTitle:running ? @"停" : @"" forState:UIControlStateNormal];
+        [_ball setTitle:@"停" forState:UIControlStateNormal];
+    } else {
+        // 清理 emoji 之后普通态悬浮球一直是空白，真机上找不着入口：恢复白色箭头
+        [_ball setTitle:@"" forState:UIControlStateNormal];
+        [_ball setImage:ACWhiteArrowImage() forState:UIControlStateNormal];
+        _ball.imageView.contentMode = UIViewContentModeScaleAspectFit;
+        _ball.imageEdgeInsets = UIEdgeInsetsMake(11, 11, 11, 11);
     }
 }
 

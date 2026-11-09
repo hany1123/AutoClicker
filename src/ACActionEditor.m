@@ -45,6 +45,7 @@ static NSString *ACShortLabel(NSString *label) {
     if ([label hasPrefix:@"目标颜色"])            return @"颜色值";
     if ([label hasPrefix:@"识别区域"])            return @"区域";
     if ([label hasPrefix:@"回放倍数"])            return @"倍数";
+    if ([label hasPrefix:@"停止范围"])            return @"停止范围";
     return [label substringToIndex:MIN(6, label.length)];
 }
 
@@ -66,6 +67,8 @@ static NSString *ACShortLabel(NSString *label) {
     UILabel     *_rectSizeLabel;
     CGRect       _rectFinal;
     CGRect       _rectBoxDragFrame;
+    NSInteger    _rectResizeCorner;      // 0=整体移动 1~4=四角改大小
+    NSMutableArray<UIView *> *_rectHandles;
     UIPanGestureRecognizer   *_rectPan;
     UIPinchGestureRecognizer *_rectPinch;
     BOOL         _rectPreviewTop;
@@ -88,6 +91,7 @@ static NSString *ACShortLabel(NSString *label) {
     UIButton    *_backBtn;
     void (^_previewOnClose)(void);
 }
+- (void)applyEditorBoxes:(UIAlertController *)ac;
 - (NSMutableArray<ACAction *> *)currentActions;
 - (void)openSuccessActionsFor:(ACAction *)parent;
 - (void)popList;
@@ -305,6 +309,7 @@ static UIColor *ACTypeColor(ACActionType t) {
         case ACActionTypeFindColor:  return [UIColor colorWithRed:0.16 green:0.66 blue:0.38 alpha:1];
         case ACActionTypeFindText:   return [UIColor colorWithRed:0.05 green:0.68 blue:0.68 alpha:1];
         case ACActionTypeRecord:     return [UIColor colorWithRed:0.88 green:0.30 blue:0.35 alpha:1];
+        case ACActionTypeStop:       return [UIColor colorWithRed:0.92 green:0.22 blue:0.24 alpha:1];
     }
     return ACBlue;
 }
@@ -631,7 +636,39 @@ static UIView *ACAccessoryView(void) {
 // pairs: @[@[label, value], ...]；onSave 收到输入值数组
 // 视觉约定（对齐原版）：说明文字不进弹窗；字段名放在白框外的左侧标签，
 // 白框里只放真正要填写 / 已填写的值。
-#define kACTagW 72.0
+#define kACTagW 92.0
+#define kACEditorBoxTag 77101
+
+// 白框必须等 UIAlertController 完成布局后再画。
+// v14 真机翻车原因：配置阶段 tf.bounds 还是 0，代码硬编码宽度 238，
+// 结果白框冲出弹窗右边界、leftView 又把值挤到只剩一个字符（截图里置信度只剩「5」）。
+// 现在改成 present 完成回调里读真实 tf.bounds，白框只覆盖右侧值区，
+// 之后靠 autoresizingMask 跟随 tf 尺寸变化，键盘弹出 / 转屏都不会再错位。
+- (void)applyEditorBoxes:(UIAlertController *)ac {
+    for (UITextField *tf in ac.textFields) {
+        CGFloat w = CGRectGetWidth(tf.bounds), h = CGRectGetHeight(tf.bounds);
+        if (w < 40.0 || h < 10.0) continue;
+        if ([tf viewWithTag:kACEditorBoxTag]) continue;      // 只画一次
+        CGFloat tagW = MIN(kACTagW, floor(w * 0.45));
+        UIView *holder = tf.leftView;
+        if (holder) {
+            holder.frame = CGRectMake(0, 0, tagW, h);
+            tf.leftView = holder;              // 重新赋值触发 UITextField 重排文字区
+        }
+        UIView *box = [[UIView alloc] initWithFrame:
+            CGRectMake(tagW + 2, 1, MAX(20.0, w - tagW - 4), MAX(10.0, h - 2))];
+        box.tag = kACEditorBoxTag;
+        box.backgroundColor = [UIColor whiteColor];
+        box.layer.cornerRadius = 5;
+        box.layer.borderColor = [UIColor colorWithWhite:0.82 alpha:1].CGColor;
+        box.layer.borderWidth = 0.5;
+        box.clipsToBounds = YES;
+        box.userInteractionEnabled = NO;
+        box.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [tf insertSubview:box atIndex:0];
+    }
+}
+
 - (void)runEditor:(NSString *)title
            fields:(NSArray *)pairs
            onSave:(void (^)(NSArray<NSString *> *vals))onSave
@@ -652,22 +689,11 @@ static UIView *ACAccessoryView(void) {
             tf.font = [UIFont systemFontOfSize:13];
             tf.clearButtonMode = UITextFieldViewModeWhileEditing;
             tf.contentVerticalAlignment = UIControlContentVerticalAlignmentCenter;
+            tf.clipsToBounds = YES;
 
-            // 白底只覆盖右侧「值」区域：左半段透明，标签就落在白框外面
-            CGRect bf = tf.bounds;
-            if (bf.size.width < 120) bf.size.width = 238;   // 配置时系统还没布局
-            UIView *box = [[UIView alloc] initWithFrame:
-                CGRectMake(kACTagW - 4, 0, bf.size.width - (kACTagW - 4), bf.size.height ?: 30)];
-            box.backgroundColor = [UIColor whiteColor];
-            box.layer.cornerRadius = 5;
-            box.layer.borderColor = [UIColor colorWithWhite:0.82 alpha:1].CGColor;
-            box.layer.borderWidth = 0.5;
-            box.clipsToBounds = YES;
-            box.userInteractionEnabled = NO;
-            box.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-            [tf insertSubview:box atIndex:0];
-
-            // 框外标签：自适应文字色，亮色 / 暗色 alert 背景上都看得清
+            // 框外字段名放进可伸缩容器，真实宽度由 applyEditorBoxes: 决定
+            UIView *holder = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kACTagW, 30)];
+            holder.backgroundColor = [UIColor clearColor];
             UILabel *tag = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, kACTagW, 30)];
             tag.text = [NSString stringWithFormat:@"%@ %@",
                         marks[MIN(n, 9)], ACShortLabel(p[0])];
@@ -678,7 +704,9 @@ static UIView *ACAccessoryView(void) {
             tag.adjustsFontSizeToFitWidth = YES;
             tag.minimumScaleFactor = 0.65;
             tag.backgroundColor = [UIColor clearColor];
-            tf.leftView = tag;
+            tag.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            [holder addSubview:tag];
+            tf.leftView = holder;
             tf.leftViewMode = UITextFieldViewModeAlways;
         }];
     }
@@ -692,7 +720,10 @@ static UIView *ACAccessoryView(void) {
         }]];
     if (extraBlock) extraBlock(ac);
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+    __weak typeof(self) weak = self;
+    [_host.rootViewController presentViewController:ac animated:YES completion:^{
+        [weak applyEditorBoxes:ac];
+    }];
 }
 
 - (void)moveUp:(NSInteger)idx {
@@ -837,7 +868,34 @@ static UIView *ACAccessoryView(void) {
     _rectFinal = r;
     _rectBox.frame = r;
     _rectBox.userInteractionEnabled = YES;
+    _rectResizeCorner = 0;
     _rectTip.hidden = YES;
+
+    // 四角把手：用户真机反馈「只能拖动位置，不能直接重新调整识别区域大小」。
+    // 双指 pinch 在浮层上不稳定，改成四角可见圆点 + 单指拖动；
+    // pan 手势仍挂在 _rectBox 上，按落点判定是改大小还是移动，避免手势互相抢。
+    for (UIView *v in _rectHandles) [v removeFromSuperview];
+    _rectHandles = [NSMutableArray array];
+    NSArray *masks = @[
+        @(UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleBottomMargin),
+        @(UIViewAutoresizingFlexibleLeftMargin  | UIViewAutoresizingFlexibleBottomMargin),
+        @(UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin),
+        @(UIViewAutoresizingFlexibleLeftMargin  | UIViewAutoresizingFlexibleTopMargin)];
+    CGFloat hs = 16.0, bw = r.size.width, bh = r.size.height;
+    for (NSInteger i = 0; i < 4; i++) {
+        CGFloat hx = (i == 0 || i == 2) ? -hs / 2 : bw - hs / 2;
+        CGFloat hy = (i < 2) ? -hs / 2 : bh - hs / 2;
+        UIView *h = [[UIView alloc] initWithFrame:CGRectMake(hx, hy, hs, hs)];
+        h.backgroundColor = [UIColor whiteColor];
+        h.layer.borderColor = ACBlue.CGColor;
+        h.layer.borderWidth = 2;
+        h.layer.cornerRadius = hs / 2;
+        h.autoresizingMask = (UIViewAutoresizing)[masks[i] unsignedIntegerValue];
+        h.userInteractionEnabled = NO;
+        h.accessibilityIdentifier = @"LBB5_AC_RECT_HANDLE";
+        [_rectBox addSubview:h];
+        [_rectHandles addObject:h];
+    }
     _rectPan.enabled = NO;                       // 预览阶段用矩形自己的手势调整
     _pickWindow.backgroundColor = [UIColor clearColor];   // 不压暗宿主画面，方便对照
 
@@ -860,7 +918,7 @@ static UIView *ACAccessoryView(void) {
     [card addSubview:title];
 
     UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(12, 32, pw - 24, 20)];
-    sub.text = @"可拖动调整位置和大小";
+    sub.text = @"拖四角改大小 · 拖中间改位置";
     sub.textColor = [UIColor colorWithWhite:0.82 alpha:1];
     sub.font = [UIFont systemFontOfSize:10];
     sub.textAlignment = NSTextAlignmentCenter;
@@ -951,17 +1009,46 @@ static UIView *ACAccessoryView(void) {
 - (void)rectBoxPanned:(UIPanGestureRecognizer *)g {
     if (!_rectBox || !_pickWindow) return;
     CGPoint t = [g translationInView:_pickWindow];
-    if (g.state == UIGestureRecognizerStateBegan) { _rectBoxDragFrame = _rectBox.frame; return; }
+    if (g.state == UIGestureRecognizerStateBegan) {
+        _rectBoxDragFrame = _rectBox.frame;
+        CGPoint p = [g locationInView:_rectBox];
+        CGFloat w = _rectBox.bounds.size.width, h = _rectBox.bounds.size.height;
+        CGFloat hit = 30.0;
+        BOOL L = p.x <= hit, R = p.x >= w - hit;
+        BOOL T = p.y <= hit, B = p.y >= h - hit;
+        // 1=左上 2=右上 3=左下 4=右下；0=整体移动
+        _rectResizeCorner = (T && L) ? 1 : (T && R) ? 2 : (B && L) ? 3 : (B && R) ? 4 : 0;
+        return;
+    }
     CGRect b = [UIScreen mainScreen].bounds;
     if (g.state == UIGestureRecognizerStateChanged) {
         CGRect f = _rectBoxDragFrame;
-        f.origin.x = MIN(MAX(0, f.origin.x + t.x), b.size.width - f.size.width);
-        f.origin.y = MIN(MAX(0, f.origin.y + t.y), b.size.height - f.size.height);
+        if (!_rectResizeCorner) {
+            f.origin.x = MIN(MAX(0, f.origin.x + t.x), b.size.width - f.size.width);
+            f.origin.y = MIN(MAX(0, f.origin.y + t.y), b.size.height - f.size.height);
+        } else {
+            // 只动被拖那个角的两条边，对角保持固定；最小 20pt，且不越出屏幕
+            CGFloat minSide = 20.0;
+            CGFloat l = CGRectGetMinX(f), tp = CGRectGetMinY(f);
+            CGFloat rr = CGRectGetMaxX(f), bb = CGRectGetMaxY(f);
+            if (_rectResizeCorner == 1 || _rectResizeCorner == 3)
+                l = MIN(rr - minSide, MAX(0, l + t.x));
+            if (_rectResizeCorner == 2 || _rectResizeCorner == 4)
+                rr = MAX(l + minSide, MIN(b.size.width, rr + t.x));
+            if (_rectResizeCorner == 1 || _rectResizeCorner == 2)
+                tp = MIN(bb - minSide, MAX(0, tp + t.y));
+            if (_rectResizeCorner == 3 || _rectResizeCorner == 4)
+                bb = MAX(tp + minSide, MIN(b.size.height, bb + t.y));
+            f = CGRectMake(l, tp, rr - l, bb - tp);
+        }
         _rectBox.frame = f;
+        _rectSizeLabel.text = [NSString stringWithFormat:
+            @"%.0f × %.0f pt · 松手后刷新预览", f.size.width, f.size.height];
         return;
     }
-    if (g.state == UIGestureRecognizerStateEnded) {
+    if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
         _rectFinal = _rectBox.frame;
+        _rectResizeCorner = 0;
         [self refreshRectPreview];
     }
 }
@@ -1016,6 +1103,7 @@ static UIView *ACAccessoryView(void) {
     _pickWindow = nil;
     _pickRectCallback = nil;
     _rectBox = nil; _rectTip = nil; _rectPan = nil; _rectPinch = nil;
+    _rectHandles = nil; _rectResizeCorner = 0;
     w.hidden = YES;
     _host.hidden = NO;
 }
@@ -1109,8 +1197,13 @@ static UIView *ACAccessoryView(void) {
                             @"识图(找图片)": @(ACActionTypeFindImage),
                             @"识色(找颜色)": @(ACActionTypeFindColor),
                             @"识字(识别文字后点击)": @(ACActionTypeFindText),
-                            @"录制回放(录我的操作)": @(ACActionTypeRecord)};
-    for (NSString *name in types) {
+                            @"录制回放(录我的操作)": @(ACActionTypeRecord),
+                            @"停止(结束脚本/结束本轮)": @(ACActionTypeStop)};
+    // 字典遍历无序，菜单用固定顺序，把「停止」放在最后
+    NSArray<NSString *> *order = @[@"点击", @"双击", @"长按", @"滑动", @"等待",
+                                   @"识图(找图片)", @"识色(找颜色)", @"识字(识别文字后点击)",
+                                   @"录制回放(录我的操作)", @"停止(结束脚本/结束本轮)"];
+    for (NSString *name in order) {
         [ac addAction:[UIAlertAction actionWithTitle:name style:UIAlertActionStyleDefault
             handler:^(UIAlertAction *t) {
                 ACAction *a = [[ACAction alloc] init];
@@ -1250,6 +1343,10 @@ static NSArray *ACColorsFromString(NSString *s) {
             break;
         case ACActionTypeRecord:
             add(@"回放倍数(1=原速)", [NSString stringWithFormat:@"%.2f", a.playbackSpeed]);
+            break;
+        case ACActionTypeStop:
+            add(@"停止范围(1=结束整个脚本 0=只结束本轮)",
+                [NSString stringWithFormat:@"%ld", (long)a.stopScope]);
             break;
     }
     NSInteger spec = (NSInteger)fields.count;
@@ -1511,6 +1608,9 @@ static NSArray *ACColorsFromString(NSString *s) {
         case ACActionTypeRecord:
             a.playbackSpeed = [s(0) doubleValue] ?: 1.0;
             break;
+        case ACActionTypeStop:
+            a.stopScope = ([s(0) integerValue] == 0) ? 0 : 1;
+            break;
     }
     // 通用：执行次数 + 每次动作等待（点击频率）
     a.repeatCount = MAX(1, (NSInteger)[s(n) integerValue]);
@@ -1649,9 +1749,10 @@ static NSArray *ACColorsFromString(NSString *s) {
                 error:(NSString *)err action:(ACAction *)a index:(NSInteger)idx {
     NSMutableString *m = [NSMutableString string];
     [m appendFormat:@"关键词：%@\n", [a.texts componentsJoinedByString:@"  /  "] ?: @"（空）"];
-    [m appendFormat:@"档位：%@（含中文自动走精确档）\n", a.preciseText ? @"精确" : @"快速→精确"];
+    [m appendFormat:@"档位：%@（五档自动降级）\n", a.preciseText ? @"精确优先" : @"快速优先"];
     [m appendFormat:@"最低置信度：%.2f（上限 0.30）\n", a.similarity];
-    [m appendFormat:@"%@\n\n", [ACRecognition shared].lastCaptureInfo ?: @"（没有截图记录）"];
+    [m appendFormat:@"%@\n", [ACRecognition shared].lastCaptureInfo ?: @"（没有截图记录）"];
+    [m appendFormat:@"%@\n\n", [ACRecognition shared].lastOCRInfo ?: @"（没有 OCR 档位记录）"];
     if (err.length) [m appendFormat:@"错误：%@\n\n", err];
     [m appendFormat:@"命中 %lu 处\n", (unsigned long)hits.count];
     for (ACHit *h in hits) {

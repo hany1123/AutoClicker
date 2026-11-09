@@ -18,6 +18,7 @@
     BOOL _monitorActive;      // 自动停止监视器是否在运行
     NSInteger _monitorGen;    // 停止时 +1，让旧监视循环立即退出
     NSInteger _lastToastRound; // 同一轮只弹一次失败提示，避免刷屏
+    BOOL _roundBreakRequested; // 「停止」动作设为只结束本轮时，跳过本轮剩余动作
 }
 @property (nonatomic, assign, readwrite) BOOL running;
 @property (nonatomic, assign, readwrite) NSInteger currentRound;
@@ -220,6 +221,7 @@
     NSInteger consecutiveCrashRounds = 0;
     while (!_stopRequested) {
         _round++;
+        _roundBreakRequested = NO;
         self.currentRound = _round;
         @try {
             [self runActions:self.currentActions depth:0];
@@ -277,7 +279,7 @@ static void ACUnmarkActionActive(ACAction *a) {
     if (depth > 20) { ACLog(@"子动作嵌套超过 20 层，已截断"); return; }
     ACConfig *cfg = [ACConfig shared];
     for (ACAction *a in actions) {
-        if (_stopRequested) return;
+        if (_stopRequested || _roundBreakRequested) return;
         NSString *label = a.note.length ? a.note : ACActionTypeName(a.type);
         BOOL isRecognition = (a.type == ACActionTypeFindText ||
                               a.type == ACActionTypeFindImage ||
@@ -455,6 +457,22 @@ static void ACUnmarkActionActive(ACAction *a) {
                 }
                 break;
             }
+            case ACActionTypeStop: {
+                // 「停止」动作：结束条件写进动作列表，识别成功后的子动作链里也能触发
+                if (a.stopScope == 0) {
+                    _roundBreakRequested = YES;
+                    ACLog(@"停止动作：结束本轮，下一轮从头继续（第 %ld 轮）", (long)_round);
+                    [self setHintOnMain:@"停止动作：结束本轮，下一轮继续"];
+                } else {
+                    _stopRequested = YES;
+                    ACLog(@"停止动作：结束整个脚本（第 %ld 轮）", (long)_round);
+                    [self setHintOnMain:@"停止动作：已结束整个脚本"];
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [[ACFloatingPanel shared] flashToast:@"停止动作：脚本已结束"];
+                    });
+                }
+                break;
+            }
         }
         return YES;
     }
@@ -506,13 +524,19 @@ static void ACUnmarkActionActive(ACAction *a) {
 }
 
 - (void)previewAction:(ACAction *)action completion:(void (^)(void))completion {
-    if (self.running || ![action isValid]) { if (completion) completion(); return; }
+    // 停止动作没有可预览的副作用，单步预览直接跳过，别把运行状态改掉
+    if (self.running || ![action isValid] || action.type == ACActionTypeStop) {
+        if (completion) completion();
+        return;
+    }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         // 预览只跑一次，不进入整体任务队列
         BOOL saved = self->_stopRequested;
+        BOOL savedRound = self->_roundBreakRequested;
         self->_stopRequested = NO;
         [self runAction:action depth:0];
         self->_stopRequested = saved;
+        self->_roundBreakRequested = savedRound;
         if (completion) completion();
     });
 }

@@ -22,6 +22,8 @@
 // 最近一次截图与诊断信息：识字/识图失败时要能分清「截图是黑的」还是「OCR 没认出字」
 @property (nonatomic, strong) UIImage *lastCaptureImage;
 @property (nonatomic, copy)   NSString *lastCaptureInfo;
+// 最近一次 OCR 用的是哪档配置、各档成败：识字失败时靠它区分「请求报错」和「没认出字」
+@property (nonatomic, copy)   NSString *lastOCRInfo;
 
 - (UIImage *)screenshot;
 - (UIColor *)colorAtPoint:(CGPoint)point image:(UIImage *)image;

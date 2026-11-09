@@ -45,6 +45,9 @@
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *recordEvents;
 @property (nonatomic, assign) double playbackSpeed;      // 录制回放倍数
 
+// 停止动作：1 = 结束整个脚本（默认）；0 = 只结束本轮，下一轮从头继续
+@property (nonatomic, assign) NSInteger stopScope;
+
 + (instancetype)actionWithDictionary:(NSDictionary *)dict;
 - (NSDictionary *)toDictionary;
 + (NSArray<ACAction *> *)actionsFromArray:(NSArray *)array;

@@ -99,6 +99,7 @@ typedef NS_ENUM(NSInteger, ACActionType) {
     ACActionTypeFindText   = 6,   // 识字
     ACActionTypeWait       = 7,   // 等待
     ACActionTypeRecord     = 8,   // 录制回放
+    ACActionTypeStop       = 9,   // 停止：把「结束」做成可编排的动作
 };
 
 static inline NSString * ACActionTypeName(ACActionType t) {
@@ -112,6 +113,7 @@ static inline NSString * ACActionTypeName(ACActionType t) {
         case ACActionTypeFindText:  return @"识字";
         case ACActionTypeWait:      return @"等待";
         case ACActionTypeRecord:    return @"录制";
+        case ACActionTypeStop:      return @"停止";
     }
     return @"未知";
 }
@@ -126,10 +128,12 @@ static inline ACActionType ACActionTypeFromName(NSString *n) {
     if ([n isEqualToString:@"识字"]) return ACActionTypeFindText;
     if ([n isEqualToString:@"等待"]) return ACActionTypeWait;
     if ([n isEqualToString:@"录制"]) return ACActionTypeRecord;
+    if ([n isEqualToString:@"停止"]) return ACActionTypeStop;
     // 兼容英文/数字写法
     if ([n isEqualToString:@"tap"])   return ACActionTypeTap;
     if ([n isEqualToString:@"swipe"]) return ACActionTypeSwipe;
     if ([n isEqualToString:@"wait"])  return ACActionTypeWait;
+    if ([n isEqualToString:@"stop"])  return ACActionTypeStop;
     return ACActionTypeTap;
 }
 

@@ -26,6 +26,7 @@
         _waitMs = 500;
         _similarity = 0.75;
         _playbackSpeed = 1.0;
+        _stopScope = 1;
         _points = [NSMutableArray array];
         _tracks = [NSMutableArray array];
         _regions = [NSMutableArray array];
@@ -85,6 +86,7 @@
     // 全部过滤掉，加载时统一收敛到 0.30（执行层还有 0.5 上限保护）。
     if (a.type == ACActionTypeFindText && a.similarity > 0.5) a.similarity = 0.30;
     a.playbackSpeed = ACNum(dict, @"录制回放倍数", @"playbackSpeed", 1.0);
+    a.stopScope = (NSInteger)ACNum(dict, @"停止范围", @"stopScope", 1);
     for (id e in ACArr(dict, @"录制事件列表", @"recordEvents")) {
         if ([e isKindOfClass:[NSDictionary class]]) [a.recordEvents addObject:e];
     }
@@ -149,6 +151,8 @@
     d[@"匹配相似度"] = @(self.similarity);
     d[@"录制回放倍数"] = @(self.playbackSpeed);
     d[@"录制事件列表"] = self.recordEvents ?: @[];
+    d[@"停止范围"] = @(self.stopScope);
+    d[@"stopScope"] = @(self.stopScope);
     [visited removeObject:me];
     return d;
 }
@@ -187,6 +191,7 @@
         case ACActionTypeFindColor:  return self.colorPoints.count > 0 && self.colorValues.count > 0;
         case ACActionTypeFindText:   return self.texts.count > 0;
         case ACActionTypeRecord:     return self.recordEvents.count > 0;
+        case ACActionTypeStop:       return YES;   // 停止动作无条件有效
     }
     return NO;
 }
@@ -213,6 +218,9 @@
             return [NSString stringWithFormat:@"%@  %@", head, [self.texts componentsJoinedByString:@"/"]];
         case ACActionTypeRecord:
             return [NSString stringWithFormat:@"%@  %lu 事件 / %.2f 倍速", head, (unsigned long)self.recordEvents.count, self.playbackSpeed];
+        case ACActionTypeStop:
+            return [NSString stringWithFormat:@"%@  %@", head,
+                    self.stopScope == 0 ? @"只结束本轮 / 下一轮继续" : @"结束整个脚本"];
     }
     return head;
 }
