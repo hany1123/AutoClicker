@@ -285,7 +285,6 @@ static char kACFieldKey;
     ACConfig *c = [ACConfig shared];
     __weak typeof(self) weak = self;
 
-    [self section:@"①  随软件启动自动执行（本次新增）"];
     [self switchRow:@"总开关：随 App 启动自动执行" on:c.autoStartEnabled changed:^(UIView *v) {
         [ACConfig shared].autoStartEnabled = [(UISwitch *)v isOn];
     }];

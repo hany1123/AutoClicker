@@ -1329,6 +1329,7 @@ static NSArray *ACColorsFromString(NSString *s) {
             add(@"命中后点击(1=是 0=否)", a.clickTargetOnSuccess ? @"1" : @"0");
             add(@"精确模式(1=精确 0=快速)", a.preciseText ? @"1" : @"0");
             add(@"相似度(0~1)", [NSString stringWithFormat:@"%.2f", a.similarity]);
+            add(@"识别区域(x,y,w,h;...)", ACRectsToString(a.regions));
             break;
         case ACActionTypeFindColor:
             add(@"识色坐标(x,y;x,y)", ACPointsToString(a.colorPoints));
@@ -1496,6 +1497,24 @@ static NSArray *ACColorsFromString(NSString *s) {
                     handler:^(UIAlertAction *t) { [weak startRecordingFor:a]; }]];
             }
             if (a.type == ACActionTypeFindText) {
+                [ac addAction:[UIAlertAction actionWithTitle:@"屏幕框选识别区域（提高识别率）"
+                    style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
+                        commitFields();
+                        [ac dismissViewControllerAnimated:YES completion:^{
+                            [weak pickRect:^(CGRect r) {
+                                [a.regions addObject:[NSValue valueWithCGRect:r]];
+                                [[ACConfig shared] saveCurrentIfNeeded];
+                                [weak editActionFull:a index:idx];
+                            }];
+                        }];
+                    }]];
+                [ac addAction:[UIAlertAction actionWithTitle:@"清空识别区域（恢复全屏）"
+                    style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
+                        commitFields();
+                        [a.regions removeAllObjects];
+                        [[ACConfig shared] saveCurrentIfNeeded];
+                        [weak editActionFull:a index:idx];
+                    }]];
                 [ac addAction:[UIAlertAction actionWithTitle:@"识字测试（识别当前屏幕）"
                     style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
                         // 先把弹窗里正在编辑的值应用回动作，测试用的就是刚填的关键词
@@ -1592,6 +1611,8 @@ static NSArray *ACColorsFromString(NSString *s) {
             a.preciseText = [s(2) integerValue] != 0;
             // 识字这里是最低识别置信度，保持低位；填 0.80 会把中文结果全部过滤掉
             a.similarity = MIN([s(3) doubleValue] ?: 0.30, 0.30);
+            // 框选区域：OCR 只认这块，小字会先裁剪放大，命中坐标自动换算回全屏
+            a.regions = [ACRectsFromString(s(4)) mutableCopy];
             break;
         }
         case ACActionTypeFindColor:
@@ -1735,7 +1756,7 @@ static NSArray *ACColorsFromString(NSString *s) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             [[ACRecognition shared] diagnoseTexts:a.texts precise:a.preciseText
-                minConfidence:a.similarity
+                minConfidence:a.similarity regions:a.regions
                 completion:^(NSArray<ACHit *> *hits, NSArray<NSString *> *lines, NSString *errorText) {
                     host.hidden = NO;
                     [host makeKeyAndVisible];
@@ -1749,7 +1770,10 @@ static NSArray *ACColorsFromString(NSString *s) {
                 error:(NSString *)err action:(ACAction *)a index:(NSInteger)idx {
     NSMutableString *m = [NSMutableString string];
     [m appendFormat:@"关键词：%@\n", [a.texts componentsJoinedByString:@"  /  "] ?: @"（空）"];
-    [m appendFormat:@"档位：%@（五档自动降级）\n", a.preciseText ? @"精确优先" : @"快速优先"];
+    [m appendFormat:@"档位：%@（按中文结果选档）\n", a.preciseText ? @"精确优先" : @"快速优先"];
+    [m appendFormat:@"识别区域：%@\n",
+        a.regions.count ? [NSString stringWithFormat:@"%lu 块（已裁剪放大）", (unsigned long)a.regions.count]
+                        : @"全屏（建议框选大致区域提高识别率）"];
     [m appendFormat:@"最低置信度：%.2f（上限 0.30）\n", a.similarity];
     [m appendFormat:@"%@\n", [ACRecognition shared].lastCaptureInfo ?: @"（没有截图记录）"];
     [m appendFormat:@"%@\n\n", [ACRecognition shared].lastOCRInfo ?: @"（没有 OCR 档位记录）"];
@@ -1769,16 +1793,38 @@ static NSArray *ACColorsFromString(NSString *s) {
     }
     if (lines.count > 20) [m appendFormat:@"  …还有 %lu 行\n", (unsigned long)(lines.count - 20)];
     [m appendString:@"\n照着「认到的文字」改 ① 的关键词最准。"];
+    if (a.regions.count == 0)
+        [m appendString:@"\n认不到中文时，先在编辑里「屏幕框选识别区域」框住目标文字。"];
 
     UIAlertController *r = [UIAlertController alertControllerWithTitle:@"识字测试结果"
         message:m preferredStyle:UIAlertControllerStyleAlert];
     [r addAction:[UIAlertAction actionWithTitle:@"复制结果" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *x) { [UIPasteboard generalPasteboard].string = m; }]];
     __weak typeof(self) weak = self;
-    [r addAction:[UIAlertAction actionWithTitle:@"查看本次截图" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *x) {
-            [weak previewCaptureImage:[ACRecognition shared].lastCaptureImage
-                title:@"本次 OCR 实际截图：如果这里是黑屏/没有文字，问题在截图而不是关键词"
+    [r addAction:[UIAlertAction actionWithTitle:@"查看本次截图 / 识别区域图"
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            NSMutableArray<UIImage *> *imgs = [NSMutableArray array];
+            NSMutableArray<NSString *> *titles = [NSMutableArray array];
+            UIImage *full = [ACRecognition shared].lastCaptureImage;
+            UIImage *ocr = [ACRecognition shared].lastOCRImage;
+            if (full) {
+                [imgs addObject:full];
+                [titles addObject:[NSString stringWithFormat:@"全屏截图 %.0f×%.0f px · %@",
+                    full.size.width, full.size.height,
+                    [ACRecognition shared].lastCaptureInfo ?: @""]];
+            }
+            if (ocr) {
+                [imgs addObject:ocr];
+                [titles addObject:[NSString stringWithFormat:
+                    @"实际送给 OCR 的图 %.0f×%.0f px（框选区裁剪放大后）",
+                    ocr.size.width, ocr.size.height]];
+            }
+            if (!imgs.count) {
+                [[ACFloatingPanel shared] flashToast:@"没有可用的截图"];
+                return;
+            }
+            [weak showImagePreview:imgs titles:titles
+                heading:@"对照看：全屏画面 / OCR 真正看到的那一块"
                 onClose:^{ [weak showOCRResult:hits lines:lines error:err action:a index:idx]; }];
         }]];
     [r addAction:[UIAlertAction actionWithTitle:@"返回编辑" style:UIAlertActionStyleDefault

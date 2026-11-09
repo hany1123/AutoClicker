@@ -24,6 +24,8 @@
 @property (nonatomic, copy)   NSString *lastCaptureInfo;
 // 最近一次 OCR 用的是哪档配置、各档成败：识字失败时靠它区分「请求报错」和「没认出字」
 @property (nonatomic, copy)   NSString *lastOCRInfo;
+// 真正送给 Vision 的那张图（框选区域裁剪 + 放大后），识字测试里可直接对照
+@property (nonatomic, strong) UIImage *lastOCRImage;
 
 - (UIImage *)screenshot;
 - (UIColor *)colorAtPoint:(CGPoint)point image:(UIImage *)image;
@@ -56,6 +58,7 @@
 - (void)diagnoseTexts:(NSArray<NSString *> *)texts
               precise:(BOOL)precise
         minConfidence:(double)minConfidence
+              regions:(NSArray<NSValue *> *)regions
            completion:(void (^)(NSArray<ACHit *> *hits,
                                 NSArray<NSString *> *lines,
                                 NSString *errorText))completion;

@@ -19,16 +19,26 @@
 
 #pragma mark - OCR 输入规范化 / 串行化
 
-// iOS 16.x 上 "Error computing NN outputs." 常见的两个诱因：
-// ①截图带 alpha 且是 3x 大图（1290×2796），Vision 的 NN 输入异常；
-// ②Accurate + usesLanguageCorrection + 指定 zh-Hans 这组组合在该版本中文模型上直接算不出来。
-// 这里把图片重绘成不带 alpha、最长边 <=1600 的 32 位 RGB，作为后面几档的输入。
-static CGImageRef ACNormalizedCGImage(CGImageRef src) CF_RETURNS_RETAINED {
+#pragma mark - OCR 输入规范化 / 串行化
+
+// 真机 iOS 16.3 的 v15 逐档诊断给出了硬证据：
+//   精确档(Accurate) 无论哪种语言组合都报 "Error computing NN outputs."，
+//   只有快速档(Fast) 能跑；而快速档不指定语言时，中文被认成
+//   "BAIZHI WEIXUN" / "177J(Bi" 这类 ASCII 乱码 → 命中 0 处。
+// 所以：①统一把输入重绘成不带 alpha 的 32 位 RGB，最长边 <=1600；
+//       ②用户框了识别区域时先裁剪再放大，小字识别率明显更高；
+//       ③档位优先「快速 + 中文」，见 ac_captureAndOCR:。
+static CGImageRef ACPreparedCGImage(CGImageRef src, BOOL upscaleSmall) CF_RETURNS_RETAINED {
     if (!src) return NULL;
     CGFloat w = (CGFloat)CGImageGetWidth(src), h = (CGFloat)CGImageGetHeight(src);
     if (w < 1 || h < 1) return NULL;
-    CGFloat k = MIN(1.0, 1600.0 / MAX(w, h));
-    size_t nw = (size_t)floor(w * k), nh = (size_t)floor(h * k);
+    CGFloat longest = MAX(w, h);
+    CGFloat k = MIN(1.0, 1600.0 / longest);
+    if (upscaleSmall) {
+        CGFloat up = MIN(4.0, 1200.0 / longest);
+        if (up > k) k = up;                 // 小区域放大，但仍不越过 1600 上限
+    }
+    size_t nw = (size_t)MAX(8.0, floor(w * k)), nh = (size_t)MAX(8.0, floor(h * k));
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
     CGContextRef ctx = CGBitmapContextCreate(NULL, nw, nh, 8, 0, cs,
         kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst);
@@ -40,6 +50,43 @@ static CGImageRef ACNormalizedCGImage(CGImageRef src) CF_RETURNS_RETAINED {
     CGContextRelease(ctx);
     return out ?: (CGImageRef)CFRetain(src);
 }
+
+// regions 是屏幕点坐标(pt)，截图 CGImage 是物理像素(3x)。取所有区域的并集裁出来，
+// outPt 回传裁剪区在屏幕 pt 里的矩形，供后面把 Vision 的归一化 boundingBox
+// 换算回全屏坐标 —— 不换算的话「认到就点」会点到裁剪图的相对位置。
+static CGImageRef ACCropCGImage(CGImageRef src, CGSize shotSize,
+                                NSArray<NSValue *> *regions,
+                                CGRect *outPt) CF_RETURNS_RETAINED {
+    if (!src || !regions.count || shotSize.width < 1 || shotSize.height < 1) return NULL;
+    CGRect u = CGRectZero;
+    BOOL first = YES;
+    for (NSValue *v in regions) {
+        CGRect r = v.CGRectValue;
+        if (r.size.width < 8 || r.size.height < 8) continue;
+        u = first ? r : CGRectUnion(u, r);
+        first = NO;
+    }
+    if (first) return NULL;
+    CGFloat W = (CGFloat)CGImageGetWidth(src), H = (CGFloat)CGImageGetHeight(src);
+    CGFloat kx = W / shotSize.width, ky = H / shotSize.height;
+    CGFloat x0 = MIN(MAX(0, u.origin.x), shotSize.width - 1);
+    CGFloat y0 = MIN(MAX(0, u.origin.y), shotSize.height - 1);
+    CGFloat x1 = MIN(shotSize.width, CGRectGetMaxX(u));
+    CGFloat y1 = MIN(shotSize.height, CGRectGetMaxY(u));
+    if (x1 - x0 < 8 || y1 - y0 < 8) return NULL;
+    if (outPt) *outPt = CGRectMake(x0, y0, x1 - x0, y1 - y0);
+    CGRect px = CGRectMake(floor(x0 * kx), floor(y0 * ky),
+                           ceil((x1 - x0) * kx), ceil((y1 - y0) * ky));
+    px.origin.x = MIN(MAX(0, px.origin.x), W - 1);
+    px.origin.y = MIN(MAX(0, px.origin.y), H - 1);
+    px.size.width  = MIN(px.size.width,  W - px.origin.x);
+    px.size.height = MIN(px.size.height, H - px.origin.y);
+    if (px.size.width < 8 || px.size.height < 8) return NULL;
+    return CGImageCreateWithImageInRect(src, px);   // +1
+}
+
+// 上一次成功的档位：自动停止监视器每 1.2s 跑一次 OCR，别每次都从头试满所有档
+static NSString *gACPreferredOCRMode = nil;
 
 // Vision 请求全局串行：自动停止监视器和识字测试可能同时发起 OCR，
 // 并发抢 Neural Engine 也会报 NN outputs 错误。
@@ -325,18 +372,37 @@ static BOOL ACContainsChinese(NSString *s) {
     return req;
 }
 
-// 阶梯式 OCR：从「最准但最易在 iOS 16 上报 NN 错误」逐档降到「最保守且一定能跑」。
-// 每档都是全新的 request + handler，前一档报错不会污染后一档；认到字就停。
+// 按设备实际支持的语言设置 recognitionLanguages：写死 zh-Hans 在部分 iOS 16.x
+// 上正是 NN 错误的诱因，先问 Vision 支持的列表再挑。
 static VNRecognizeTextRequest *ACMakeOCRRequest(BOOL accurate, BOOL correction, BOOL chinese) {
     VNRecognizeTextRequest *r = [[VNRecognizeTextRequest alloc] init];
     r.recognitionLevel = accurate ? VNRequestTextRecognitionLevelAccurate
                                   : VNRequestTextRecognitionLevelFast;
     r.usesLanguageCorrection = correction;
     if (chinese) {
-        @try { r.recognitionLanguages = @[@"zh-Hans", @"en-US"]; }
-        @catch (NSException *e) { ACLog(@"设置 OCR 语言失败: %@", e.reason); }
+        @try {
+            NSArray<NSString *> *supported = [VNRecognizeTextRequest
+                supportedRecognitionLanguagesForTextRecognitionLevel:r.recognitionLevel
+                error:nil];
+            NSMutableArray<NSString *> *want = [NSMutableArray array];
+            for (NSString *l in @[@"zh-Hans", @"en-US"]) {
+                if (!supported.count || [supported containsObject:l]) [want addObject:l];
+            }
+            if (want.count) r.recognitionLanguages = want;
+        } @catch (NSException *e) {
+            ACLog(@"设置 OCR 语言失败: %@", e.reason);
+        }
     }
     return r;
+}
+
+static NSUInteger ACChineseLineCount(NSArray *obs) {
+    NSUInteger n = 0;
+    for (VNRecognizedTextObservation *o in obs) {
+        NSArray<VNRecognizedText *> *c = [o topCandidates:1];
+        if (c.count && ACContainsChinese(c[0].string)) n++;
+    }
+    return n;
 }
 
 // OCR 核心：命中结果 + 屏幕上识别到的每一行原文（识字测试用来看"到底认成了什么"）
@@ -352,90 +418,143 @@ static VNRecognizeTextRequest *ACMakeOCRRequest(BOOL accurate, BOOL correction, 
     else dispatch_sync(dispatch_get_main_queue(), ^{ shot = [self screenshot]; });
     if (!shot || !shot.CGImage) {
         self.lastOCRInfo = @"截图失败：拿不到屏幕画面";
+        self.lastOCRImage = nil;
         if (completion) completion(@[], @[], @"截图失败：拿不到屏幕画面");
         return;
     }
     CGImageRef rawCG = shot.CGImage;
-    CGImageRef cleanCG = ACNormalizedCGImage(rawCG);
+    CGRect ptRect = CGRectMake(0, 0, shot.size.width, shot.size.height);
+    CGImageRef cropCG = ACCropCGImage(rawCG, shot.size, regions, &ptRect);
+    BOOL cropped = (cropCG != NULL);
+    if (!cropped) ptRect = CGRectMake(0, 0, shot.size.width, shot.size.height);
+    CGImageRef ocrCG = ACPreparedCGImage(cropCG ?: rawCG, cropped);
+    if (cropCG) CGImageRelease(cropCG);
     double conf = MIN(MAX(minConfidence, 0.0), 0.30);
 
+    BOOL needChinese = NO;
+    for (NSString *raw in texts) {
+        if (ACContainsChinese([raw description])) { needChinese = YES; break; }
+    }
+
     dispatch_async(ACOCRQueue(), ^{
-        NSArray *modes = @[
-            @{@"name":@"精确+中文+校正", @"acc":@YES, @"corr":@YES, @"lang":@YES, @"clean":@NO},
-            @{@"name":@"精确+默认语言", @"acc":@YES, @"corr":@NO,  @"lang":@NO,  @"clean":@NO},
-            @{@"name":@"快速+默认语言", @"acc":@NO,  @"corr":@NO,  @"lang":@NO,  @"clean":@NO},
-            @{@"name":@"精确+规范图",   @"acc":@YES, @"corr":@NO,  @"lang":@NO,  @"clean":@YES},
-            @{@"name":@"快速+规范图",   @"acc":@NO,  @"corr":@NO,  @"lang":@NO,  @"clean":@YES},
-        ];
-        VNRecognizeTextRequest *used = nil;
+        // 真机证据：精确档全挂，所以快速档排前面；「中文」档排「默认语言」档前面。
+        NSArray *fast = @[
+            @{@"name":@"快速+中文",       @"acc":@NO,  @"corr":@NO,  @"lang":@YES},
+            @{@"name":@"快速+默认语言",   @"acc":@NO,  @"corr":@NO,  @"lang":@NO}];
+        NSArray *accM = @[
+            @{@"name":@"精确+中文",       @"acc":@YES, @"corr":@NO,  @"lang":@YES},
+            @{@"name":@"精确+中文+校正",  @"acc":@YES, @"corr":@YES, @"lang":@YES},
+            @{@"name":@"精确+默认语言",   @"acc":@YES, @"corr":@NO,  @"lang":@NO}];
+        NSMutableArray *modes = [NSMutableArray arrayWithArray:
+            precise ? [accM arrayByAddingObjectsFromArray:fast]
+                    : [fast arrayByAddingObjectsFromArray:accM]];
+        if (gACPreferredOCRMode.length) {
+            NSInteger hit = NSNotFound;
+            for (NSInteger i = 0; i < (NSInteger)modes.count; i++) {
+                if ([modes[i][@"name"] isEqualToString:gACPreferredOCRMode]) { hit = i; break; }
+            }
+            if (hit != NSNotFound && hit > 0) {
+                NSDictionary *m = modes[hit];
+                [modes removeObjectAtIndex:hit];
+                [modes insertObject:m atIndex:0];
+            }
+        }
+
+        VNRecognizeTextRequest *best = nil;
+        NSArray *bestResults = nil;
+        NSString *bestName = nil;
+        NSInteger bestScore = -1;
+        NSUInteger bestZh = 0;
         NSMutableArray<NSString *> *trace = [NSMutableArray array];
         NSString *firstErr = nil;
         for (NSDictionary *m in modes) {
             VNRecognizeTextRequest *r = ACMakeOCRRequest([m[@"acc"] boolValue],
                                                         [m[@"corr"] boolValue],
                                                         [m[@"lang"] boolValue]);
-            CGImageRef cg = ([m[@"clean"] boolValue] && cleanCG) ? cleanCG : rawCG;
             VNImageRequestHandler *h = [[VNImageRequestHandler alloc]
-                initWithCGImage:cg options:@{}];
+                initWithCGImage:ocrCG options:@{}];
             NSError *e = nil;
             BOOL ok = [h performRequests:@[r] error:&e];
-            NSUInteger cnt = ok ? (r.results ?: @[]).count : 0;
-            [trace addObject:[NSString stringWithFormat:@"%@:%@%lu行",
-                m[@"name"], ok ? @"OK " : @"失败 ", (unsigned long)cnt]];
-            if (!ok && !firstErr) firstErr = e.localizedDescription ?: @"未知错误";
-            if (ok && !used) used = r;
-            if (ok && cnt > 0) { used = r; break; }
+            NSArray *res = ok ? (r.results ?: @[]) : @[];
+            NSUInteger zh = res.count ? ACChineseLineCount(res) : 0;
+            [trace addObject:[NSString stringWithFormat:@"%@:%@%lu行/中文%lu",
+                m[@"name"], ok ? @"OK " : @"失败 ",
+                (unsigned long)res.count, (unsigned long)zh]];
+            if (!ok) {
+                if (!firstErr) firstErr = e.localizedDescription ?: @"未知错误";
+                continue;
+            }
+            NSInteger score = (NSInteger)(zh * 100 + res.count);
+            if (score > bestScore) {
+                bestScore = score; best = r; bestResults = res;
+                bestName = m[@"name"]; bestZh = zh;
+            }
+            // 认到中文（或关键词本就不含中文）才停；中文全认成 ASCII 乱码时继续下一档
+            if (res.count > 0 && (!needChinese || zh > 0)) {
+                gACPreferredOCRMode = m[@"name"];
+                break;
+            }
         }
+
+        NSString *inputDesc = cropped
+            ? [NSString stringWithFormat:@"框选区(%.0f,%.0f %.0f×%.0f pt) 裁剪放大",
+               ptRect.origin.x, ptRect.origin.y, ptRect.size.width, ptRect.size.height]
+            : @"全屏";
         NSString *diag = [NSString stringWithFormat:
-            @"OCR 档位：%@ · 逐档：%@",
-            used ? @"有可用结果" : @"全部失败",
-            [trace componentsJoinedByString:@" / "]];
+            @"OCR 档位：%@ · 输入：%@ · 逐档：%@",
+            best ? (bestName ?: @"有结果") : @"全部失败",
+            inputDesc, [trace componentsJoinedByString:@" / "]];
+        if (needChinese && best && bestZh == 0) {
+            diag = [diag stringByAppendingString:
+                @" · 警告：没认到中文行，本机中文 OCR 模型可能不可用"];
+        }
 
         NSMutableArray<ACHit *> *hits = [NSMutableArray array];
         NSMutableArray<NSString *> *lines = [NSMutableArray array];
-        if (used) {
-            CGFloat sx = shot.size.width, sy = shot.size.height;
-            for (VNRecognizedTextObservation *obs in (used.results ?: @[])) {
-                NSArray<VNRecognizedText *> *cands = [obs topCandidates:1];
-                NSString *line = cands.count ? cands[0].string : @"";
-                double score = cands.count ? cands[0].confidence : 1.0;
-                if (!line.length) continue;
-                if (lines.count < 60) [lines addObject:line];
-                if (score < conf) continue;
-                BOOL matched = texts.count == 0;
-                for (NSString *raw in texts) {
-                    for (NSString *t in ACExpandKeyword([raw description])) {
-                        if (ACKeywordMatchesLine(t, line)) { matched = YES; break; }
-                    }
-                    if (matched) break;
+        CGFloat sx = ptRect.size.width, sy = ptRect.size.height;
+        for (VNRecognizedTextObservation *obs in (bestResults ?: @[])) {
+            NSArray<VNRecognizedText *> *cands = [obs topCandidates:1];
+            NSString *line = cands.count ? cands[0].string : @"";
+            double score = cands.count ? cands[0].confidence : 1.0;
+            if (!line.length) continue;
+            if (lines.count < 60) [lines addObject:line];
+            if (score < conf) continue;
+            BOOL matched = texts.count == 0;
+            for (NSString *raw in texts) {
+                for (NSString *k in ACExpandKeyword([raw description])) {
+                    if (ACKeywordMatchesLine(k, line)) { matched = YES; break; }
                 }
-                if (!matched) continue;
-                CGRect bb = obs.boundingBox;
-                CGRect r = CGRectMake(bb.origin.x * sx,
-                                      (1.0 - bb.origin.y - bb.size.height) * sy,
-                                      bb.size.width * sx, bb.size.height * sy);
-                if (regions.count) {
-                    BOOL inRegion = NO;
-                    for (NSValue *v in regions) if (CGRectIntersectsRect(v.CGRectValue, r)) { inRegion = YES; break; }
-                    if (!inRegion) continue;
-                }
-                ACHit *hit = [[ACHit alloc] init];
-                hit.rect = r;
-                hit.center = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
-                hit.score = score;
-                hit.text = line;
-                [hits addObject:hit];
+                if (matched) break;
             }
+            if (!matched) continue;
+            CGRect bb = obs.boundingBox;
+            CGRect r = CGRectMake(ptRect.origin.x + bb.origin.x * sx,
+                                  ptRect.origin.y + (1.0 - bb.origin.y - bb.size.height) * sy,
+                                  bb.size.width * sx, bb.size.height * sy);
+            if (regions.count) {
+                BOOL inRegion = NO;
+                for (NSValue *v in regions) if (CGRectIntersectsRect(v.CGRectValue, r)) { inRegion = YES; break; }
+                if (!inRegion) continue;
+            }
+            ACHit *hit = [[ACHit alloc] init];
+            hit.rect = r;
+            hit.center = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r));
+            hit.score = score;
+            hit.text = line;
+            [hits addObject:hit];
         }
-        NSString *errText = used ? nil :
+        NSString *errText = best ? nil :
             [NSString stringWithFormat:@"OCR 失败：%@（全部 %lu 档均不可用）",
              firstErr ?: @"未知错误", (unsigned long)modes.count];
-        NSString *info = [NSString stringWithFormat:@"%@ · 屏幕 %lux%lu px · 共认到 %lu 行",
+        NSString *info = [NSString stringWithFormat:
+            @"%@ · 屏幕 %lux%lu px · 共认到 %lu 行（中文 %lu 行）",
             diag, (unsigned long)CGImageGetWidth(rawCG), (unsigned long)CGImageGetHeight(rawCG),
-            (unsigned long)lines.count];
-        if (cleanCG) CGImageRelease(cleanCG);
+            (unsigned long)lines.count, (unsigned long)bestZh];
+        UIImage *ocrUIImage = [UIImage imageWithCGImage:ocrCG];
+        CGImageRelease(ocrCG);
         dispatch_async(dispatch_get_main_queue(), ^{
             self.lastOCRInfo = info;
+            self.lastOCRImage = ocrUIImage;
             if (completion) completion(hits, lines, errText);
         });
     });
@@ -465,11 +584,12 @@ static VNRecognizeTextRequest *ACMakeOCRRequest(BOOL accurate, BOOL correction, 
 - (void)diagnoseTexts:(NSArray<NSString *> *)texts
               precise:(BOOL)precise
         minConfidence:(double)minConfidence
+              regions:(NSArray<NSValue *> *)regions
            completion:(void (^)(NSArray<ACHit *> *hits,
                                 NSArray<NSString *> *lines,
                                 NSString *errorText))completion {
     [self ac_captureAndOCR:texts precise:precise minConfidence:minConfidence
-                   regions:nil completion:completion];
+                   regions:regions completion:completion];
 }
 
 #pragma mark - 识图（灰度 NCC 模板匹配 / 金字塔加速）
