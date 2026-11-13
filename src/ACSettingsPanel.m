@@ -220,6 +220,7 @@ static char kACFieldKey;
     else if ([key isEqualToString:@"timedStartHM"]) c.timedStartSec = [self parseClock:tf.text def:c.timedStartSec];
     else if ([key isEqualToString:@"timedStopHM"])  c.timedStopSec  = [self parseClock:tf.text def:c.timedStopSec];
     else if ([key isEqualToString:@"roundMs"])    c.roundIntervalMs = MAX(20, (NSInteger)v);
+    else if ([key isEqualToString:@"actionTimeout"])  c.actionTimeoutMs = MIN(120000, MAX(500, (NSInteger)v));
     else if ([key isEqualToString:@"actionRetryCount"]) c.actionRetryCount = MIN(10, MAX(0, (NSInteger)v));
     else if ([key isEqualToString:@"actionRetryMs"])   c.actionRetryIntervalMs = MAX(50, (NSInteger)v);
     else if ([key isEqualToString:@"edgeDelaySec"])    c.floatEdgeDelaySec = MIN(60, MAX(0, v));
@@ -352,24 +353,17 @@ static char kACFieldKey;
         [ACConfig shared].useOriginalEngine = [(UISwitch *)v isOn];
     }];
 
-    [self section:@"②-2  动作容错与循环（防止单个动作失效拖垮脚本）"];
-    UILabel *faultTip = [[UILabel alloc] initWithFrame:CGRectMake(12, _y, [self rowWidth], 52)];
-    faultTip.numberOfLines = 0;
-    faultTip.font = [UIFont systemFontOfSize:11];
-    faultTip.textColor = ACPanelMuted;
-    faultTip.text = @"单动作没命中 / 报错：先重试，仍失败就跳过继续，下一轮从头再来，不会停掉整个脚本。循环轮数在上方设置，也可用自动停止关键词 / 定时停止结束。";
-    [_scroll addSubview:faultTip];
-    _y += 58;
-    [self inputRow:@"失败自动重试次数（0~10）"
+    [self section:@"②-2  动作容错（单个动作失效不影响后面的）"];
+    [self inputRow:@"单动作等待超时（毫秒，超时跳下一个）"
+             value:[NSString stringWithFormat:@"%ld", (long)c.actionTimeoutMs]
+       placeholder:@"6000" key:@"actionTimeout"];
+    [self inputRow:@"失败最多重试次数（0~10，也受超时约束）"
              value:[NSString stringWithFormat:@"%ld", (long)c.actionRetryCount]
        placeholder:@"2" key:@"actionRetryCount"];
-    [self inputRow:@"每次重试间隔（毫秒）"
+    [self inputRow:@"重试间隔（毫秒）"
              value:[NSString stringWithFormat:@"%ld", (long)c.actionRetryIntervalMs]
        placeholder:@"500" key:@"actionRetryMs"];
-    [self switchRow:@"失败后跳过继续（关=遇错停止脚本）" on:c.skipFailedAction changed:^(UIView *v) {
-        [ACConfig shared].skipFailedAction = [(UISwitch *)v isOn];
-    }];
-    [self buttonRow:[NSString stringWithFormat:@"本次运行已跳过失败动作：%ld 次（下次启动清零）",
+    [self buttonRow:[NSString stringWithFormat:@"本次已跳过失败动作：%ld 次",
                      (long)[ACTaskRunner shared].failedActionCount] action:^(UIView *v) { }];
 
     [self section:@"③  动作列表与脚本"];

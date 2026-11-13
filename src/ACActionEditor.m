@@ -1354,6 +1354,14 @@ static NSArray *ACColorsFromString(NSString *s) {
     // 每个动作都能设执行次数与点击频率（对应原版「执行次数/每次动作等待时间」）
     add(@"执行次数", [NSString stringWithFormat:@"%ld", (long)a.repeatCount]);
     add(@"每次动作等待(毫秒，点击频率)", [NSString stringWithFormat:@"%ld", (long)a.perActionWaitMs]);
+    // 只有识别类动作需要「等多久没出现就跳下一个」，点击类给了也没用，不占弹窗位置
+    BOOL hasTimeout = (a.type == ACActionTypeFindText ||
+                       a.type == ACActionTypeFindImage ||
+                       a.type == ACActionTypeFindColor);
+    if (hasTimeout) {
+        add(@"等待超时(毫秒，0=用全局)", [NSString stringWithFormat:@"%ld", (long)a.timeoutMs]);
+    }
+    NSInteger gen = hasTimeout ? 3 : 2;
 
     [self runEditor:head fields:fields
         onSave:^(NSArray<NSString *> *vals) {
@@ -1364,7 +1372,7 @@ static NSArray *ACColorsFromString(NSString *s) {
             void (^commitFields)(void) = ^{
                 NSMutableArray<NSString *> *vals = [NSMutableArray array];
                 for (UITextField *tf in ac.textFields) [vals addObject:tf.text ?: @""];
-                if ((NSInteger)vals.count >= spec + 2) {
+                if ((NSInteger)vals.count >= spec + gen) {
                     [weak applyEditFields:vals toAction:a specCount:spec];
                     [[ACConfig shared] saveCurrentIfNeeded];
                 }
@@ -1607,7 +1615,11 @@ static NSArray *ACColorsFromString(NSString *s) {
 }
 
 - (void)applyEditFields:(NSArray<NSString *> *)v toAction:(ACAction *)a specCount:(NSInteger)n {
-    if ((NSInteger)v.count < n + 2) return;
+    BOOL hasTimeout = (a.type == ACActionTypeFindText ||
+                       a.type == ACActionTypeFindImage ||
+                       a.type == ACActionTypeFindColor);
+    NSInteger gen = hasTimeout ? 3 : 2;
+    if ((NSInteger)v.count < n + gen) return;
     NSString *(^s)(NSInteger) = ^NSString *(NSInteger i) { return i < (NSInteger)v.count ? v[i] : @""; };
     switch (a.type) {
         case ACActionTypeTap:
@@ -1666,9 +1678,13 @@ static NSArray *ACColorsFromString(NSString *s) {
             a.stopScope = ([s(0) integerValue] == 0) ? 0 : 1;
             break;
     }
-    // 通用：执行次数 + 每次动作等待（点击频率）
+    // 通用：执行次数 + 每次动作等待（点击频率）[+ 等待超时，仅识别类]
     a.repeatCount = MAX(1, (NSInteger)[s(n) integerValue]);
     a.perActionWaitMs = MAX(0, (NSInteger)[s(n + 1) integerValue]);
+    if (hasTimeout) {
+        NSInteger tmo = (NSInteger)[s(n + 2) integerValue];
+        a.timeoutMs = (tmo <= 0) ? 0 : MIN(120000, MAX(200, tmo));
+    }
 }
 
 #pragma mark - 识图 / 识色测试（手机上直接看结果，不用电脑）

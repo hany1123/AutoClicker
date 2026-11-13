@@ -12,6 +12,9 @@
 // 通用
 @property (nonatomic, assign) NSInteger repeatCount;        // 执行次数
 @property (nonatomic, assign) NSInteger perActionWaitMs;   // 每次动作等待时间(毫秒)
+// 单动作等待超时(毫秒)：在这个时间窗口内反复尝试，超时直接跳到下一个动作
+// 0 = 用设置里的全局默认（默认 6000ms）
+@property (nonatomic, assign) NSInteger timeoutMs;
 
 // 点击 / 双击 / 长按
 @property (nonatomic, assign) CGFloat  x, y;

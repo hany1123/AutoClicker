@@ -17,6 +17,7 @@
         _note = @"";
         _repeatCount = 1;
         _perActionWaitMs = 100;
+        _timeoutMs = 0;            // 0 = 跟随设置里的全局超时
         _tapHoldMs = 60;
         _longPressMs = 1000;
         _doubleTapHoldMs = 60;
@@ -48,6 +49,8 @@
     a.note = ACStr(dict, @"备注", @"note", @"");
     a.repeatCount       = (NSInteger)ACNum(dict, @"执行次数", @"repeatCount", 1);
     a.perActionWaitMs   = (NSInteger)ACNum(dict, @"每次动作等待时间", @"perActionWaitMs", 100);
+    a.timeoutMs         = (NSInteger)ACNum(dict, @"等待超时", @"timeoutMs", 0);
+    if (a.timeoutMs < 0) a.timeoutMs = 0;
     a.x = (CGFloat)ACNum(dict, @"坐标X", @"x", 0);
     a.y = (CGFloat)ACNum(dict, @"坐标Y", @"y", 0);
     a.tapHoldMs       = (NSInteger)ACNum(dict, @"点击按下时长", @"tapHoldMs", 60);
@@ -110,6 +113,8 @@
     d[@"备注"] = self.note ?: @"";
     d[@"执行次数"] = @(self.repeatCount);
     d[@"每次动作等待时间"] = @(self.perActionWaitMs);
+    d[@"等待超时"] = @(self.timeoutMs);
+    d[@"timeoutMs"] = @(self.timeoutMs);
     d[@"坐标X"] = @(self.x);                 d[@"坐标Y"] = @(self.y);
     d[@"点击按下时长"] = @(self.tapHoldMs);
     d[@"长按按下时长"] = @(self.longPressMs);
@@ -201,6 +206,10 @@
     if (self.successActions.count) {
         head = [NSString stringWithFormat:@"%@ [+%lu]", head,
                 (unsigned long)self.successActions.count];
+    }
+    // 只在动作自己设了超时才显示，避免每行都拖一串字
+    if (self.timeoutMs > 0) {
+        head = [NSString stringWithFormat:@"%@·超时%.1fs", head, self.timeoutMs / 1000.0];
     }
     switch (self.type) {
         case ACActionTypeTap: case ACActionTypeDoubleTap: case ACActionTypeLongPress:

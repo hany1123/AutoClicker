@@ -19,14 +19,18 @@
     NSInteger _monitorGen;    // 停止时 +1，让旧监视循环立即退出
     NSInteger _lastToastRound; // 同一轮只弹一次失败提示，避免刷屏
     BOOL _roundBreakRequested; // 「停止」动作设为只结束本轮时，跳过本轮剩余动作
+    NSTimeInterval _actionDeadlineUptime; // 当前动作的绝对截止时间（systemUptime），OCR 也受它约束
 }
 @property (nonatomic, assign, readwrite) BOOL running;
 @property (nonatomic, assign, readwrite) NSInteger currentRound;
 @property (nonatomic, assign, readwrite) NSInteger failedActionCount;
 @property (nonatomic, strong) NSArray<ACAction *> *currentActions;
 
-// runAction 返回该动作是否执行成功；未命中/越界/异常都算失败，交给上层重试循环
+// runAction 返回该动作是否执行成功；未命中/越界/异常都算失败，交给上层容错循环
 - (BOOL)runAction:(ACAction *)a depth:(NSInteger)depth;
+// 在「等待超时」窗口内执行单个动作，失败/超时一律跳过并返回 NO，绝不停脚本
+- (BOOL)runOneAction:(ACAction *)a depth:(NSInteger)depth
+             ordinal:(NSUInteger)ord total:(NSUInteger)total;
 - (void)setHintOnMain:(NSString *)s;
 - (void)noteActionFailure:(ACAction *)a reason:(NSString *)reason;
 @end
@@ -272,58 +276,87 @@ static void ACUnmarkActionActive(ACAction *a) {
     [gACActiveActions removeObject:[NSValue valueWithPointer:(__bridge const void *)a]];
 }
 
-// 动作循环：单个动作失败时自动重试 N 次；仍失败就跳过它继续后面的动作，
-// 下一轮再从头来。任何异常都在这里被隔离，绝不会因为一个动作拖垮整个脚本。
+// 动作列表执行：逐个交给 runOneAction，任一动作没完成都不影响后面的动作，
+// 整轮跑完由外层 taskLoop 从头再来，直到整体轮数 / 停止动作 / 关键词 / 定时停止满足。
 - (void)runActions:(NSArray<ACAction *> *)actions depth:(NSInteger)depth {
     // 对齐原版「执行动作列表:深度:」的反汇编上限 20 层（原来只有 4 层，深层子动作会被截断）
     if (depth > 20) { ACLog(@"子动作嵌套超过 20 层，已截断"); return; }
-    ACConfig *cfg = [ACConfig shared];
-    for (ACAction *a in actions) {
+    NSUInteger total = actions.count;
+    for (NSUInteger i = 0; i < total; i++) {
         if (_stopRequested || _roundBreakRequested) return;
-        NSString *label = a.note.length ? a.note : ACActionTypeName(a.type);
-        BOOL isRecognition = (a.type == ACActionTypeFindText ||
-                              a.type == ACActionTypeFindImage ||
-                              a.type == ACActionTypeFindColor);
-        // 只有识别类动作需要重试（点错坐标重试没有意义，会白等）
-        NSInteger attempts = (isRecognition && cfg.actionRetryCount > 0)
-                           ? 1 + MIN(cfg.actionRetryCount, 10) : 1;
-        BOOL ok = NO;
-        for (NSInteger t = 1; t <= attempts && !_stopRequested; t++) {
-            @try {
-                if (!ACMarkActionActive(a)) {
-                    ACLog(@"检测到动作循环引用，已跳过：%@", label);
-                    ok = YES;      // 当作跳过成功，别触发「失败重试/停止脚本」
-                    break;
-                }
-                @try { ok = [self runAction:a depth:depth]; }
-                @finally { ACUnmarkActionActive(a); }
-            }
-            @catch (NSException *e) {
-                ok = NO;
-                ACLog(@"动作「%@」第 %ld 次异常 %@ → 已捕获，不外抛",
-                      label, (long)t, e.reason ?: e.name);
-            }
-            if (ok || _stopRequested) break;
-            if (t < attempts) {
-                ACLog(@"动作「%@」第 %ld/%ld 次未成功，%ldms 后自动重试",
-                      label, (long)t, (long)attempts, (long)cfg.actionRetryIntervalMs);
-                [self setHintOnMain:[NSString stringWithFormat:@"「%@」重试 %ld/%ld",
-                                     label, (long)(t + 1), (long)attempts]];
-                if (![self cancellableWaitMs:MAX(50, cfg.actionRetryIntervalMs)]) return;
-            }
-        }
-        if (_stopRequested) return;
-        if (!ok) {
-            self.failedActionCount++;
-            [self noteActionFailure:a reason:isRecognition ? @"没识别到目标" : @"执行失败"];
-            if (!cfg.skipFailedAction) {
-                ACLog(@"「动作失败后继续」已关闭 → 停止整个脚本");
-                _stopRequested = YES;
-                return;
-            }
-            // 跳过这个动作，继续后面的动作；下一轮还会从头再试
-        }
+        [self runOneAction:actions[i] depth:depth ordinal:i + 1 total:total];
     }
+}
+
+// 容错执行单个动作 —— 这是「哪个动作没完成都不影响后面」的核心：
+//   · 动作自带 timeoutMs（0 = 用设置里的全局值，默认 6 秒）作为硬性时间窗；
+//   · 识别类动作在窗口内按「重试间隔」反复尝试，受「重试次数」上限约束；
+//   · 窗口用尽 / 次数用尽 / 抛异常 → 一律记一次失败、跳过，继续下一个动作；
+//   · 绝不设置 _stopRequested，脚本停止只由「停止动作 / 停止按钮 / 次数 / 关键词 / 定时」触发。
+- (BOOL)runOneAction:(ACAction *)a depth:(NSInteger)depth
+             ordinal:(NSUInteger)ord total:(NSUInteger)total {
+    ACConfig *cfg = [ACConfig shared];
+    NSString *label = a.note.length ? a.note : ACActionTypeName(a.type);
+    BOOL isRecognition = (a.type == ACActionTypeFindText ||
+                          a.type == ACActionTypeFindImage ||
+                          a.type == ACActionTypeFindColor);
+    NSInteger timeout = a.timeoutMs > 0 ? a.timeoutMs : cfg.actionTimeoutMs;
+    if (timeout < 200) timeout = 200;
+    if (timeout > 120000) timeout = 120000;
+    NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + timeout / 1000.0;
+    // 同一个截止时间也交给 OCR：单次识别最长只能占到「等待超时」，不会一个人吃掉几十秒
+    _actionDeadlineUptime = [NSProcessInfo processInfo].systemUptime + timeout / 1000.0;
+    // 重试次数只是上限，真正决定「等多久」的是超时窗口；点击类动作重试没有意义
+    NSInteger maxTries = isRecognition
+        ? 2 + MIN(MAX(0, cfg.actionRetryCount), 10) : 1;
+
+    BOOL ok = NO;
+    NSInteger tried = 0;
+    while (!_stopRequested && !_roundBreakRequested) {
+        tried++;
+        @try {
+            if (!ACMarkActionActive(a)) {
+                ACLog(@"检测到动作循环引用，已跳过：%@", label);
+                ok = YES;          // 当作跳过成功，别触发「失败重试」
+                break;
+            }
+            @try { ok = [self runAction:a depth:depth]; }
+            @finally { ACUnmarkActionActive(a); }
+        }
+        @catch (NSException *e) {
+            ok = NO;
+            ACLog(@"动作「%@」第 %ld 次异常 %@ → 已捕获，不外抛",
+                  label, (long)tried, e.reason ?: e.name);
+        }
+        if (ok || _stopRequested || _roundBreakRequested) break;
+        if (!isRecognition) break;              // 点击/滑动出错重试也是错，直接判失败
+        if (tried >= maxTries) break;           // 重试次数用尽
+        NSTimeInterval left = deadline - [NSDate timeIntervalSinceReferenceDate];
+        if (left <= 0.3) break;                 // 超时窗口用尽（剩不到 0.3 秒重试也没用）
+        NSInteger wait = MAX(50, cfg.actionRetryIntervalMs);
+        if (wait > (NSInteger)(left * 1000)) wait = MAX(20, (NSInteger)(left * 1000));
+        ACLog(@"动作「%@」第 %ld 次未完成，%ldms 后重试（窗口还剩 %.1f 秒）",
+              label, (long)tried, (long)wait, left);
+        [self setHintOnMain:[NSString stringWithFormat:@"「%@」未完成，%.0f 秒内重试",
+                             label, left]];
+        if (![self cancellableWaitMs:wait]) break;
+    }
+
+    if (_stopRequested) return ok;
+    if (ok) return YES;
+
+    // —— 失败 / 超时：无条件跳过，继续下一个动作 ——
+    self.failedActionCount++;
+    [self noteActionFailure:a
+                     reason:isRecognition
+                          ? [NSString stringWithFormat:@"%.0f 秒内没识别到",
+                             timeout / 1000.0]
+                          : @"执行失败"];
+    if (ord < total) {
+        [self setHintOnMain:[NSString stringWithFormat:@"跳过「%@」，接着跑第 %lu/%lu 个动作",
+                             label, (unsigned long)(ord + 1), (unsigned long)total]];
+    }
+    return NO;
 }
 
 - (void)setHintOnMain:(NSString *)s {
@@ -507,13 +540,14 @@ static void ACUnmarkActionActive(ACAction *a) {
         result = hits;
         dispatch_semaphore_signal(sem);
     }];
-    // 急停立刻跳出；OCR 回调万一不回来，8 秒兜底超时，按「未命中」交给重试循环，
-    // 绝不让一个动作把整轮/整个脚本永久卡死。
-    NSTimeInterval deadline = [NSProcessInfo processInfo].systemUptime + 8.0;
+    // 急停立刻跳出；OCR 回调万一不回来，按当前动作的「等待超时」兜底（默认最长 8 秒），
+    // 按「未命中」交给上层容错循环，绝不让一个动作把整轮/整个脚本永久卡死。
+    NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
+    NSTimeInterval deadline = (_actionDeadlineUptime > now) ? _actionDeadlineUptime : now + 8.0;
     while (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC)) != 0) {
         if (_stopRequested) break;
         if ([NSProcessInfo processInfo].systemUptime > deadline) {
-            ACLog(@"识字等待超时（8s），按未命中处理");
+            ACLog(@"识字等待超时，按未命中处理（跳到下一个动作）");
             break;
         }
     }

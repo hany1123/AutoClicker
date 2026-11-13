@@ -369,6 +369,7 @@
                            @"停止检测间隔毫秒": @(c.autoStopCheckMs),
                            @"动作失败重试次数": @(c.actionRetryCount),
                            @"动作重试间隔毫秒": @(c.actionRetryIntervalMs),
+                           @"单动作超时毫秒": @(c.actionTimeoutMs),
                            @"动作失败后继续": @(c.skipFailedAction),
                            @"动作列表": [ACAction dictionariesFromActions:c.actions]};
     NSData *d = [NSJSONSerialization dataWithJSONObject:root options:NSJSONWritingPrettyPrinted error:nil];
