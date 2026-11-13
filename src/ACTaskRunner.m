@@ -342,6 +342,10 @@ static void ACUnmarkActionActive(ACAction *a) {
         if (![self cancellableWaitMs:wait]) break;
     }
 
+    // 动作收尾就把截止时间清掉：否则执行完立刻做「单步预览」，OCR 会被上一个
+    // 动作遗留的旧截止时间截断，误报「没认到」
+    _actionDeadlineUptime = 0;
+
     if (_stopRequested) return ok;
     if (ok) return YES;
 
