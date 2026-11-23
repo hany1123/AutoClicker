@@ -547,6 +547,93 @@ static NSInteger ACVisionRevision(void) {
     return 1;
 }
 
+// ===== v5 关键修复：查询「当前 revision + 档位」真正支持的语言，避免非法组合导致请求失败 =====
+// 逆向原版 OCR 配置函数（0x34be4）发现：它在设 recognitionLanguages 之前，先调用
+// VNRecognizeTextRequest.supportedRecognitionLanguagesAndReturnError:（iOS15+）或
+// supportedRecognitionLanguagesForTextRecognitionLevel:revision:error:（iOS14-），
+// 拿系统返回的支持语言列表，与我们候选(zh-Hans/zh-Hant/en-US/en)取交集后再设。
+//
+// v4 的教训：真机诊断显示 revision 3 + 硬设 zh-Hans + Accurate 档「失败 0 行」
+// —— 不是认出乱码，而是 performRequests 直接失败。极可能是这台设备的 revision 3
+// Accurate 不支持纯 zh-Hans 这一种语言（系统要求 zh-Hans 必须与其它语言搭配，
+// 或该 revision 下 zh-Hans 不在支持列表）。原版用系统返回的语言就避开了这个坑。
+//
+// 用 NSInvocation 动态调用，而不是直接写 [VNRecognizeTextRequest supported...]：
+// skill 记录过该方法签名跨 Xcode SDK 不一致（有的带 revision: 参数），直接引用会在 CI
+// 上报 no known class method。动态调用编译期零符号依赖，运行时按实例/类方法分别选。
+//
+// 原版真实调用（反汇编 0x34cd0 / 0x34d2c）：
+//   iOS15+ → 实例方法 -supportedRecognitionLanguagesAndReturnError:（在已配好 revision+
+//            level 的 request 实例上调用，返回"该配置"下支持的语言，最精确）
+//   iOS14- → 类方法 +supportedRecognitionLanguagesForTextRecognitionLevel:revision:error:
+static NSArray<NSString *> *ACSupportedOCRLanguages(VNRecognizeTextRequest *request,
+                                                    NSInteger revision, BOOL accurate) {
+    NSArray *result = nil;
+    @try {
+        // 优先：实例方法（iOS15+，基于实例当前 revision+level）
+        SEL instSel = NSSelectorFromString(@"supportedRecognitionLanguagesAndReturnError:");
+        if ([request respondsToSelector:instSel]) {
+            NSMethodSignature *sig = [request methodSignatureForSelector:instSel];
+            if (sig && sig.numberOfArguments >= 3) {
+                NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+                [inv setSelector:instSel];
+                [inv setTarget:request];
+                NSError *err = nil;
+                NSError *__autoreleasing *errPtr = &err;
+                [inv setArgument:&errPtr atIndex:2];
+                [inv invoke];
+                __unsafe_unretained id tmp = nil;
+                [inv getReturnValue:&tmp];
+                if ([tmp isKindOfClass:[NSArray class]]) result = tmp;
+            }
+        }
+        // 兜底：类方法（iOS14- 或实例方法不可用时）
+        if (!result.count) {
+            Class reqCls = [VNRecognizeTextRequest class];
+            SEL clsSel = NSSelectorFromString(@"supportedRecognitionLanguagesForTextRecognitionLevel:revision:error:");
+            if ([reqCls respondsToSelector:clsSel]) {
+                NSMethodSignature *sig = [reqCls methodSignatureForSelector:clsSel];
+                if (sig && sig.numberOfArguments >= 5) {
+                    NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
+                    [inv setSelector:clsSel];
+                    [inv setTarget:reqCls];
+                    NSUInteger lvl = accurate ? VNRequestTextRecognitionLevelAccurate
+                                              : VNRequestTextRecognitionLevelFast;
+                    NSUInteger rev = (NSUInteger)revision;
+                    [inv setArgument:&lvl atIndex:2];
+                    [inv setArgument:&rev atIndex:3];
+                    NSError *err = nil;
+                    NSError *__autoreleasing *errPtr = &err;
+                    [inv setArgument:&errPtr atIndex:4];
+                    [inv invoke];
+                    __unsafe_unretained id tmp = nil;
+                    [inv getReturnValue:&tmp];
+                    if ([tmp isKindOfClass:[NSArray class]]) result = tmp;
+                }
+            }
+        }
+    } @catch (NSException *e) {
+        ACLog(@"查询系统支持的 OCR 语言失败: %@", e.reason);
+    }
+    return result;
+}
+
+// 用候选语言(zh-Hans/zh-Hant/en-US/en)与系统支持列表取交集；
+// 系统查询失败时返回 nil，调用方退回不硬设语言（用系统默认），而不是冒险硬设。
+static NSArray<NSString *> *ACSupportedLanguagesIntersection(NSArray<NSString *> *supported,
+                                                            NSInteger langMode) {
+    if (!supported.count) return nil;
+    NSArray *candidates;
+    if (langMode == 2)      candidates = @[@"zh-Hans", @"zh-Hant"];
+    else if (langMode == 1) candidates = @[@"zh-Hans", @"en-US"];
+    else                    candidates = @[@"zh-Hans", @"en-US", @"zh-Hant", @"en"];
+    NSMutableArray *inter = [NSMutableArray array];
+    for (NSString *c in candidates) {
+        if ([supported containsObject:c]) [inter addObject:c];
+    }
+    return inter.count ? inter : nil;
+}
+
 // langMode: 0=系统默认语言 1=简体中文+英文 2=只给简体中文（不让英文模型抢）
 // 个别系统版本不认这组语言时 setter 会抛异常，捕获后保持默认语言，由后续档兜底。
 // 注：不调用 supportedRecognitionLanguages... 系列类方法 —— 不同 Xcode SDK 里
@@ -558,22 +645,31 @@ static VNRecognizeTextRequest *ACMakeOCRRequest(BOOL accurate, BOOL correction,
     r.recognitionLevel = accurate ? VNRequestTextRecognitionLevelAccurate
                                   : VNRequestTextRecognitionLevelFast;
     r.usesLanguageCorrection = correction;
+    // v5：revision 必须在查询支持语言之前设好（查询结果依赖 revision）
+    NSInteger rev = ACVisionRevision();
+    @try { [r setValue:@(rev) forKey:@"revision"]; }
+    @catch (NSException *e) { ACLog(@"设置 OCR revision 失败: %@", e.reason); }
+    // v5：先查当前 revision+档位支持的语言，取交集后再设，避免非法组合让请求直接失败。
+    // 这是原版能认中文、我们 v4「精确档全失败」的关键差异。
     if (langMode > 0) {
-        @try {
-            r.recognitionLanguages = (langMode == 2) ? @[@"zh-Hans"]
-                                                     : @[@"zh-Hans", @"en-US"];
-        } @catch (NSException *e) {
-            ACLog(@"设置 OCR 语言失败，退回系统默认语言: %@", e.reason);
+        NSArray *supported = ACSupportedOCRLanguages(r, rev, accurate);
+        NSArray *useLangs = ACSupportedLanguagesIntersection(supported, langMode);
+        if (useLangs.count) {
+            @try {
+                r.recognitionLanguages = useLangs;
+            } @catch (NSException *e) {
+                ACLog(@"设置 OCR 语言(交集)失败，退回系统默认: %@", e.reason);
+            }
+        } else {
+            // 查询失败或交集为空：绝不硬设 zh-Hans（v4 就是硬设导致精确档全失败），
+            // 让系统用默认语言，交给别的档位兜底。
+            ACLog(@"OCR 语言交集为空(supported=%@)，本档不硬设语言", supported);
         }
     }
     if (smallText) {
         @try { r.minimumTextHeight = 0.01f; }   // 小字（如「免费听30天」）更容易被检出
         @catch (NSException *e) { ACLog(@"设置最小字高失败: %@", e.reason); }
     }
-    // v4：显式 revision（原版核心差异之一）
-    NSInteger rev = ACVisionRevision();
-    @try { [r setValue:@(rev) forKey:@"revision"]; }
-    @catch (NSException *e) { ACLog(@"设置 OCR revision 失败: %@", e.reason); }
     // v4：customWords 提示词（原版能认中文的关键，iOS 16+）
     // 注意：@available 必须单独作 if 条件，不能与 && 混用（CI -Werror 会报
     // unsupported-availability-guard）。
@@ -768,9 +864,11 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
                 : @" · 框选裁剪首轮即命中，未跑全屏"];
         }
         [diag appendFormat:@" · 亮度均值 %.0f", meanLuma];
-        [diag appendFormat:@" · v4 revision %ld · 词表 %lu 个(%@)",
+        NSArray *diagSupported = ACSupportedOCRLanguages(nil, ocrRev, YES);
+        [diag appendFormat:@" · v5 revision %ld · 词表 %lu 个(%@) · 系统支持语言(%@)",
             (long)ocrRev, (unsigned long)customWords.count,
-            customWords.count ? [customWords componentsJoinedByString:@"/"] : @"无"];
+            customWords.count ? [customWords componentsJoinedByString:@"/"] : @"无",
+            diagSupported.count ? [diagSupported componentsJoinedByString:@"/"] : @"查询失败"];
         if (inEnh) [diag appendString:@" · 已生成暗画面增强 / 二值图"];
         [diag appendFormat:@" · 各输入：%@", [perInput componentsJoinedByString:@" / "]];
         if (needChinese && best && bestZh == 0) {
