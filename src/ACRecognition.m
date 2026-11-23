@@ -496,12 +496,64 @@ static BOOL ACContainsChinese(NSString *s) {
     return req;
 }
 
+// ===== v4 关键修复：对标原版「老贝贝连点器5.0」的 Vision 配置 =====
+// 逆向原版 dylib 反汇编发现它的 OCR 核心函数用了三个我们此前完全没用的 API：
+//   1) setRevision:        按系统版本动态选（iOS16+→3 / iOS14+→2 / else→1）
+//   2) setCustomWords:     把用户识别文本喂给 Vision 当提示词（中文识别的关键！）
+//   3) setAutomaticallyDetectsLanguage:
+// 其中 customWords 是杀手锏：深底灰字/艺术字盲认会变成 Dfr23% 乱码，
+// 但把「免费听/解锁第/畅听」作为提示词喂进去，引擎会优先往这些词解码。
+//
+// 用 KVC(setValue:forKey:) + @try 设置这三个属性，而不是直接引用属性/类方法：
+// skill 已记录 supportedRecognitionLanguages... 系列跨 SDK 签名不稳定会导致 CI
+// 报 no known class method；KVC 编译期零符号依赖，运行时不支持也有 @try 兜底。
+
+// 从识别关键词里提取「连续中文片段」作为 customWords。
+// 通配符 * 和 {1-30} 不能直接喂，拆成纯中文片段；如「解锁第*天畅听」→「解锁第」「天畅听」。
+static NSArray<NSString *> *ACCustomWordsFromKeywords(NSArray<NSString *> *texts) {
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    for (NSString *raw in texts) {
+        NSString *s = [raw description] ?: @"";
+        NSUInteger i = 0, len = s.length;
+        while (i < len) {
+            unichar c = [s characterAtIndex:i];
+            if (c >= 0x3400 && c <= 0x9FFF) {          // CJK 统一汉字区
+                NSUInteger j = i;
+                NSMutableString *seg = [NSMutableString string];
+                while (j < len) {
+                    unichar d = [s characterAtIndex:j];
+                    if (d < 0x3400 || d > 0x9FFF) break;
+                    [seg appendFormat:@"%C", d];
+                    j++;
+                }
+                if (seg.length >= 2 && ![seen containsObject:seg]) {
+                    [seen addObject:seg];
+                    [out addObject:seg];
+                }
+                i = j;
+            } else {
+                i++;
+            }
+        }
+    }
+    return out;
+}
+
+// 按系统版本选 Vision revision，对齐原版。用 @available 而非符号常量，跨 SDK 编译安全。
+static NSInteger ACVisionRevision(void) {
+    if (@available(iOS 16.0, *)) return 3;
+    if (@available(iOS 14.0, *)) return 2;
+    return 1;
+}
+
 // langMode: 0=系统默认语言 1=简体中文+英文 2=只给简体中文（不让英文模型抢）
 // 个别系统版本不认这组语言时 setter 会抛异常，捕获后保持默认语言，由后续档兜底。
 // 注：不调用 supportedRecognitionLanguages... 系列类方法 —— 不同 Xcode SDK 里
 // 该方法签名带不带 revision: 不一样，直接引用会在 CI 上报 no known class method。
 static VNRecognizeTextRequest *ACMakeOCRRequest(BOOL accurate, BOOL correction,
-                                                NSInteger langMode, BOOL smallText) {
+                                                NSInteger langMode, BOOL smallText,
+                                                NSArray<NSString *> *customWords) {
     VNRecognizeTextRequest *r = [[VNRecognizeTextRequest alloc] init];
     r.recognitionLevel = accurate ? VNRequestTextRecognitionLevelAccurate
                                   : VNRequestTextRecognitionLevelFast;
@@ -517,6 +569,15 @@ static VNRecognizeTextRequest *ACMakeOCRRequest(BOOL accurate, BOOL correction,
     if (smallText) {
         @try { r.minimumTextHeight = 0.01f; }   // 小字（如「免费听30天」）更容易被检出
         @catch (NSException *e) { ACLog(@"设置最小字高失败: %@", e.reason); }
+    }
+    // v4：显式 revision（原版核心差异之一）
+    NSInteger rev = ACVisionRevision();
+    @try { [r setValue:@(rev) forKey:@"revision"]; }
+    @catch (NSException *e) { ACLog(@"设置 OCR revision 失败: %@", e.reason); }
+    // v4：customWords 提示词（原版能认中文的关键，iOS 16+）
+    if (customWords.count && @available(iOS 16.0, *)) {
+        @try { [r setValue:customWords forKey:@"customWords"]; }
+        @catch (NSException *e) { ACLog(@"设置 customWords 失败: %@", e.reason); }
     }
     return r;
 }
@@ -588,6 +649,9 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
     if (inEnh) [inputs addObject:@{@"idx":@2, @"tag":@"全屏增强", @"key":@"enh",  @"crop":@NO}];
     if (inBin) [inputs addObject:@{@"idx":@3, @"tag":@"全屏二值", @"key":@"bin",  @"crop":@NO}];
     double conf = MIN(MAX(minConfidence, 0.0), 0.30);
+    // v4：从识别文本提取中文提示词，喂给 Vision customWords（原版核心机制）
+    NSArray<NSString *> *customWords = ACCustomWordsFromKeywords(texts);
+    NSInteger ocrRev = ACVisionRevision();
 
     dispatch_async(ACOCRQueue(), ^{
         // 精确档「全挂」只是某一次暗色/裁剪输入下的表现，不是设备能力结论（v18 已证伪）。
@@ -650,7 +714,8 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
                 VNRecognizeTextRequest *r = ACMakeOCRRequest([m[@"acc"] boolValue],
                                                             [m[@"corr"] boolValue],
                                                             [m[@"lang"] integerValue],
-                                                            [m[@"small"] boolValue]);
+                                                            [m[@"small"] boolValue],
+                                                            customWords);
                 VNImageRequestHandler *h = [[VNImageRequestHandler alloc]
                     initWithCGImage:cur options:@{}];
                 NSError *e = nil;
@@ -699,6 +764,9 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
                 : @" · 框选裁剪首轮即命中，未跑全屏"];
         }
         [diag appendFormat:@" · 亮度均值 %.0f", meanLuma];
+        [diag appendFormat:@" · v4 revision %ld · 词表 %lu 个(%@)",
+            (long)ocrRev, (unsigned long)customWords.count,
+            customWords.count ? [customWords componentsJoinedByString:@"/"] : @"无"];
         if (inEnh) [diag appendString:@" · 已生成暗画面增强 / 二值图"];
         [diag appendFormat:@" · 各输入：%@", [perInput componentsJoinedByString:@" / "]];
         if (needChinese && best && bestZh == 0) {
