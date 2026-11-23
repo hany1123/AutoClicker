@@ -564,11 +564,20 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
     if (cropRaw) CGImageRelease(cropRaw);
     if (!inFull) inFull = (CGImageRef)CFRetain(rawCG);
 
-    // 只有暗画面才生成预处理图（真机失败案例亮度均值 45，成功案例 171）。
-    // 亮画面不生成，避免自动停止监视器每 1.2s 白跑两次逐像素处理。
+    // v19 修复：中文关键词场景无条件生成增强图 + 二值图。
+    // 旧逻辑只在「平均亮度<100」时生成，但深底灰字（如汽水音乐播放页的
+    // 「免费听23天」）会被亮的专辑封面把整体亮度拉到 >100，导致增强图根本
+    // 没生成 —— 灰字与深底对比度不足，Vision 把中文认成 Dfr/t1f 拉丁乱码。
+    // Otsu 二值图能把「深底灰字」变成「白底黑字」，正是这类场景的解法。
+    // 增强图只是额外输入、不改变原有档位与选优逻辑；英文关键词仍保留旧的
+    // 「仅暗画面生成」策略，避免自动停止监视器每 1.2s 白跑两次逐像素处理。
+    BOOL needChinese = NO;
+    for (NSString *raw in texts) {
+        if (ACContainsChinese([raw description])) { needChinese = YES; break; }
+    }
     CGFloat meanLuma = ACMeanLuma(inFull);
     CGImageRef inEnh = NULL, inBin = NULL;
-    if (meanLuma < 100) {
+    if (meanLuma < 100 || needChinese) {
         inEnh = ACEnhancedCGImage(inFull, 1);
         inBin = ACEnhancedCGImage(inFull, 2);
     }
@@ -579,11 +588,6 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
     if (inEnh) [inputs addObject:@{@"idx":@2, @"tag":@"全屏增强", @"key":@"enh",  @"crop":@NO}];
     if (inBin) [inputs addObject:@{@"idx":@3, @"tag":@"全屏二值", @"key":@"bin",  @"crop":@NO}];
     double conf = MIN(MAX(minConfidence, 0.0), 0.30);
-
-    BOOL needChinese = NO;
-    for (NSString *raw in texts) {
-        if (ACContainsChinese([raw description])) { needChinese = YES; break; }
-    }
 
     dispatch_async(ACOCRQueue(), ^{
         // 精确档「全挂」只是某一次暗色/裁剪输入下的表现，不是设备能力结论（v18 已证伪）。
