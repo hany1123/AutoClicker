@@ -575,9 +575,13 @@ static VNRecognizeTextRequest *ACMakeOCRRequest(BOOL accurate, BOOL correction,
     @try { [r setValue:@(rev) forKey:@"revision"]; }
     @catch (NSException *e) { ACLog(@"设置 OCR revision 失败: %@", e.reason); }
     // v4：customWords 提示词（原版能认中文的关键，iOS 16+）
-    if (customWords.count && @available(iOS 16.0, *)) {
-        @try { [r setValue:customWords forKey:@"customWords"]; }
-        @catch (NSException *e) { ACLog(@"设置 customWords 失败: %@", e.reason); }
+    // 注意：@available 必须单独作 if 条件，不能与 && 混用（CI -Werror 会报
+    // unsupported-availability-guard）。
+    if (@available(iOS 16.0, *)) {
+        if (customWords.count) {
+            @try { [r setValue:customWords forKey:@"customWords"]; }
+            @catch (NSException *e) { ACLog(@"设置 customWords 失败: %@", e.reason); }
+        }
     }
     return r;
 }
