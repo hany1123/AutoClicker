@@ -578,7 +578,7 @@ static NSArray<NSString *> *ACSupportedOCRLanguages(VNRecognizeTextRequest *requ
                 NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];
                 [inv setSelector:instSel];
                 [inv setTarget:request];
-                NSError *err = nil;
+                __autoreleasing NSError *err = nil;
                 NSError *__autoreleasing *errPtr = &err;
                 [inv setArgument:&errPtr atIndex:2];
                 [inv invoke];
@@ -602,7 +602,7 @@ static NSArray<NSString *> *ACSupportedOCRLanguages(VNRecognizeTextRequest *requ
                     NSUInteger rev = (NSUInteger)revision;
                     [inv setArgument:&lvl atIndex:2];
                     [inv setArgument:&rev atIndex:3];
-                    NSError *err = nil;
+                    __autoreleasing NSError *err = nil;
                     NSError *__autoreleasing *errPtr = &err;
                     [inv setArgument:&errPtr atIndex:4];
                     [inv invoke];
