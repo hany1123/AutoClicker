@@ -839,8 +839,10 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
                 }
             }
             [trace addObject:[NSString stringWithFormat:
-                @"经典中文(Accurate+校正+zh-Hans/en-US):%@%lu行/中文%lu",
-                okCls ? @"OK " : @"失败 ", (unsigned long)resCls.count, (unsigned long)zhCls]];
+                @"经典中文(Accurate+校正+zh-Hans/en-US):%@%lu行/中文%lu%@",
+                okCls ? @"OK " : @"失败 ", (unsigned long)resCls.count, (unsigned long)zhCls,
+                (!okCls && ecls.localizedDescription) ?
+                    [NSString stringWithFormat:@"(错误:%@)", ecls.localizedDescription] : @""]];
             if (zhCls > 0) {
                 best = cls; bestResults = resCls; bestName = @"经典中文";
                 bestScore = (NSInteger)(zhCls * 100 + resCls.count);
