@@ -812,8 +812,13 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
         if (needChinese) {
             VNRecognizeTextRequest *cls = [self ac_textRequestForKeywords:texts
                                                                   precise:YES];
+            // v6.1 关键：经典路径必须用原始全分辨率 CGImage（rawCG，1290×2796），
+            // 绝不能用 inFull —— ACPreparedCGImage 会把最长边压到 1600（2796→1599，
+            // 缩小 43%），小字「免费听25天」被降采样糊成 Dfr25% 乱码。
+            // 旧版能认中文正是因为它直接喂 shot.CGImage，没有任何重绘/缩放。
+            CGImageRef classicCG = rawCG;
             VNImageRequestHandler *hcls = [[VNImageRequestHandler alloc]
-                initWithCGImage:inFull options:@{}];
+                initWithCGImage:classicCG options:@{}];
             NSError *ecls = nil;
             BOOL okCls = [hcls performRequests:@[cls] error:&ecls];
             NSArray *resCls = okCls ? (cls.results ?: @[]) : @[];
@@ -824,7 +829,7 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
                 fb.recognitionLevel = cls.recognitionLevel;
                 fb.usesLanguageCorrection = cls.usesLanguageCorrection;
                 VNImageRequestHandler *h2 = [[VNImageRequestHandler alloc]
-                    initWithCGImage:inFull options:@{}];
+                    initWithCGImage:classicCG options:@{}];
                 ecls = nil;
                 if ([h2 performRequests:@[fb] error:&ecls]) {
                     cls = fb;
@@ -839,7 +844,7 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
             if (zhCls > 0) {
                 best = cls; bestResults = resCls; bestName = @"经典中文";
                 bestScore = (NSInteger)(zhCls * 100 + resCls.count);
-                bestZh = zhCls; bestCG = inFull; bestPt = fullPt; bestIsCrop = NO;
+                bestZh = zhCls; bestCG = classicCG; bestPt = fullPt; bestIsCrop = NO;
                 prefs[@"full"] = @"经典中文";
                 classicOK = YES;
                 [perInput addObject:[NSString stringWithFormat:
@@ -853,7 +858,6 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
         // v6：经典中文路径已命中时 stopped=YES，直接跳过所有复杂档位。
         BOOL stopped = classicOK;
         for (NSDictionary *in in inputs) {
-            if (stopped) break;
             if (stopped) break;
             NSInteger ii = [in[@"idx"] integerValue];
             CGImageRef cur = (ii == 0) ? inCrop : (ii == 1) ? inFull : (ii == 2) ? inEnh : inBin;
