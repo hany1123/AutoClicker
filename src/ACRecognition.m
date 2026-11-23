@@ -748,10 +748,10 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
     [inputs addObject:             @{@"idx":@1, @"tag":@"全屏",     @"key":@"full", @"crop":@NO}];
     if (inEnh) [inputs addObject:@{@"idx":@2, @"tag":@"全屏增强", @"key":@"enh",  @"crop":@NO}];
     if (inBin) [inputs addObject:@{@"idx":@3, @"tag":@"全屏二值", @"key":@"bin",  @"crop":@NO}];
-    double conf = MIN(MAX(minConfidence, 0.0), 0.30);
+    // v6：置信度上限恢复旧版的 0.50（旧版诊断「上限 0.50」且成功命中置信 1.00）。
+    double conf = MIN(MAX(minConfidence, 0.0), 0.50);
     // v4：从识别文本提取中文提示词，喂给 Vision customWords（原版核心机制）
     NSArray<NSString *> *customWords = ACCustomWordsFromKeywords(texts);
-    NSInteger ocrRev = ACVisionRevision();
 
     dispatch_async(ACOCRQueue(), ^{
         // 精确档「全挂」只是某一次暗色/裁剪输入下的表现，不是设备能力结论（v18 已证伪）。
@@ -795,13 +795,65 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
         BOOL bestIsCrop = NO;
         NSMutableArray<NSString *> *trace = [NSMutableArray array];
         NSString *firstErr = nil;
-        BOOL stopped = NO;
         BOOL ranFull = NO;
         NSMutableArray<NSString *> *perInput = [NSMutableArray array];
+
+        // ===== v6：恢复旧版已真机验证成功的「经典中文配置」作为首选路径 =====
+        // 关键事实（老大 2026-11-23 真机截图）：旧版 AC_NoHooks.dylib 用最朴素的
+        // 单 request 配置就能把「免费听25天」认成中文、置信度 1.00，连整屏歌词
+        // 「伤得我伤得你 没法相容」都认得出。配置是：中文→Accurate 档、
+        // usesLanguageCorrection=YES、recognitionLanguages=@[zh-Hans,en-US]、
+        // 直接对全屏原图识别、失败回退系统默认语言。
+        // v15~v5 的「多档扫描 + revision + 查询支持语言 + 增强图」反而把这条
+        // 能用的路径弄丢了（诊断显示快速档乱码、精确档全失败）。
+        // 所以这里原样复现旧版配置先跑一次；认到中文就直接用，不再走后面的
+        // 复杂档位。这是有真机成功证据的路径，优先级最高。
+        BOOL classicOK = NO;
+        if (needChinese) {
+            VNRecognizeTextRequest *cls = [self ac_textRequestForKeywords:texts
+                                                                  precise:YES];
+            VNImageRequestHandler *hcls = [[VNImageRequestHandler alloc]
+                initWithCGImage:inFull options:@{}];
+            NSError *ecls = nil;
+            BOOL okCls = [hcls performRequests:@[cls] error:&ecls];
+            NSArray *resCls = okCls ? (cls.results ?: @[]) : @[];
+            NSUInteger zhCls = resCls.count ? ACChineseLineCount(resCls) : 0;
+            // 显式语言配置失败时，复刻旧版 fallback：去掉语言、保留档位再试一次
+            if (!okCls) {
+                VNRecognizeTextRequest *fb = [[VNRecognizeTextRequest alloc] init];
+                fb.recognitionLevel = cls.recognitionLevel;
+                fb.usesLanguageCorrection = cls.usesLanguageCorrection;
+                VNImageRequestHandler *h2 = [[VNImageRequestHandler alloc]
+                    initWithCGImage:inFull options:@{}];
+                ecls = nil;
+                if ([h2 performRequests:@[fb] error:&ecls]) {
+                    cls = fb;
+                    resCls = cls.results ?: @[];
+                    zhCls = resCls.count ? ACChineseLineCount(resCls) : 0;
+                    okCls = YES;
+                }
+            }
+            [trace addObject:[NSString stringWithFormat:
+                @"经典中文(Accurate+校正+zh-Hans/en-US):%@%lu行/中文%lu",
+                okCls ? @"OK " : @"失败 ", (unsigned long)resCls.count, (unsigned long)zhCls]];
+            if (zhCls > 0) {
+                best = cls; bestResults = resCls; bestName = @"经典中文";
+                bestScore = (NSInteger)(zhCls * 100 + resCls.count);
+                bestZh = zhCls; bestCG = inFull; bestPt = fullPt; bestIsCrop = NO;
+                prefs[@"full"] = @"经典中文";
+                classicOK = YES;
+                [perInput addObject:[NSString stringWithFormat:
+                    @"全屏 中文%lu/共%lu行(经典)", (unsigned long)zhCls, (unsigned long)resCls.count]];
+            }
+        }
+
         // 输入顺序：框选裁剪 → 全屏 → 全屏增强 → 全屏二值。
         // 任一份认到中文就停；全局按「中文行数×100+总行数」选最优，
         // 坐标按选中那份输入换算回全屏，这样「哪份输入有效」在诊断里一目了然。
+        // v6：经典中文路径已命中时 stopped=YES，直接跳过所有复杂档位。
+        BOOL stopped = classicOK;
         for (NSDictionary *in in inputs) {
+            if (stopped) break;
             if (stopped) break;
             NSInteger ii = [in[@"idx"] integerValue];
             CGImageRef cur = (ii == 0) ? inCrop : (ii == 1) ? inFull : (ii == 2) ? inEnh : inBin;
@@ -864,11 +916,7 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
                 : @" · 框选裁剪首轮即命中，未跑全屏"];
         }
         [diag appendFormat:@" · 亮度均值 %.0f", meanLuma];
-        NSArray *diagSupported = ACSupportedOCRLanguages(nil, ocrRev, YES);
-        [diag appendFormat:@" · v5 revision %ld · 词表 %lu 个(%@) · 系统支持语言(%@)",
-            (long)ocrRev, (unsigned long)customWords.count,
-            customWords.count ? [customWords componentsJoinedByString:@"/"] : @"无",
-            diagSupported.count ? [diagSupported componentsJoinedByString:@"/"] : @"查询失败"];
+        [diag appendFormat:@" · v6 经典中文路径%@", classicOK ? @"命中(已采用)" : @"未命中(走多档兜底)"];
         if (inEnh) [diag appendString:@" · 已生成暗画面增强 / 二值图"];
         [diag appendFormat:@" · 各输入：%@", [perInput componentsJoinedByString:@" / "]];
         if (needChinese && best && bestZh == 0) {
