@@ -215,6 +215,14 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         [ACTaskRunner shared].onStateChanged = ^(BOOL running) { [weak updateState]; };
         [ACTaskRunner shared].onHighlight = ^(NSArray<NSValue *> *rects) { [weak drawHighlights:rects]; };
 
+        // 【v11】启动即吸附：开启「贴边收纳」时，插件一加载悬浮球就收成边缘白色长条，
+        // 不再先以蓝色圆球挡画面。点长条仍可展开菜单（ballTapped 里已处理）。
+        // 用 animated:NO 避免 App 启动瞬间长条从中间飞到边缘；直接就位。
+        if ([ACConfig shared].floatEdge && [ACConfig shared].floatMode) {
+            [self collapseBallToLeft:NO atY:bounds.size.height * 0.5 animated:NO];
+            ACLog(@"启动即吸附：悬浮球已收为右边缘白色长条");
+        }
+
         ACLog(@"悬浮面板已挂载");
         [self updateState];
     });
@@ -483,7 +491,8 @@ static UIImage *ACWhiteArrowImage(void) {
 - (void)menuAction:(UIButton *)b {
     _menuShown = NO;
     _menu.hidden = YES;
-    switch (b.tag) {
+    NSInteger tag = b.tag;
+    switch (tag) {
         case 100: {
             ACConfig *c = [ACConfig shared];
             [[ACTaskRunner shared] toggleWithActions:c.actions overallRepeat:c.overallRepeat];
@@ -495,6 +504,14 @@ static UIImage *ACWhiteArrowImage(void) {
         case 104: [self openSettings]; break;
         case 105: [self openScriptManager]; break;
         case 106: [ACConfig shared].floatMode = NO; [self applyStyle]; break;
+    }
+    // 【v11】菜单操作后重新吸附：点长条展开菜单→操作完→自动收回边缘长条，
+    // 保持"启动即吸附"的全程体验。执行中/打开二级面板时保持圆球（便于急停/操作）。
+    BOOL openedSubPanel = (tag == 101 || tag == 104 || tag == 105);   // 编辑器/设置/脚本管理
+    BOOL nowRunning = [ACTaskRunner shared].running;
+    if (!openedSubPanel && !nowRunning && [ACConfig shared].floatEdge && [ACConfig shared].floatMode) {
+        if (_edgeCollapsed) [self collapseBallToLeft:(_edgeSide < 0) atY:_edgeY animated:YES];
+        else [self scheduleEdgeCollapse:(_edgeSide < 0) atY:_edgeY];
     }
 }
 
