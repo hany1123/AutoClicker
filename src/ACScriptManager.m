@@ -12,13 +12,14 @@
 #define SMText  [UIColor colorWithWhite:0.15 alpha:1]
 #define SMMuted [UIColor colorWithWhite:0.45 alpha:1]
 
-@interface ACScriptManager () <UITableViewDataSource, UITableViewDelegate> {
+@interface ACScriptManager () <UITableViewDataSource, UITableViewDelegate, UIDocumentPickerDelegate> {
     UIWindow    *_host;
     UIView      *_mask;
     UIView      *_panel;
     UITableView *_table;
     UILabel     *_title;
     NSArray<NSString *> *_names;
+    UIDocumentPickerViewController *_picker;   // 文件导入，强引用到回调结束
 }
 @end
 
@@ -69,14 +70,14 @@
         [close addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
         [header addSubview:close];
 
-        // 顶部工具栏：另存 / 导入 / 复制当前
-        NSArray *titles = @[@"＋ 另存当前", @"粘贴导入", @"复制当前"];
-        CGFloat bw = (w - 32) / 3;
-        for (NSInteger i = 0; i < 3; i++) {
+        // 顶部工具栏：另存 / 粘贴导入 / 文件导入 / 复制当前
+        NSArray *titles = @[@"＋ 另存", @"粘贴导入", @"文件导入", @"复制当前"];
+        CGFloat bw = (w - 32 - 3 * 4) / 4;
+        for (NSInteger i = 0; i < 4; i++) {
             UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
             btn.frame = CGRectMake(12 + i * (bw + 4), 46, bw, 34);
             [btn setTitle:titles[i] forState:UIControlStateNormal];
-            btn.titleLabel.font = [UIFont systemFontOfSize:12];
+            btn.titleLabel.font = [UIFont systemFontOfSize:11];
             [btn setTitleColor:ACOnTheme forState:UIControlStateNormal];
             btn.backgroundColor = ACBlue;
             btn.layer.cornerRadius = 9;
@@ -343,6 +344,7 @@
 - (void)toolbar:(UIButton *)b {
     if (b.tag == 300) [self saveCurrent];
     else if (b.tag == 301) [self importFromPasteboard];
+    else if (b.tag == 302) [self importScriptFromFileInWindow:_host];
     else [self copyCurrentJSON];
 }
 
@@ -377,6 +379,38 @@
     [self toast:@"当前配置 JSON 已复制到剪贴板"];
 }
 
+// 公共：把一段 JSON 文本存成新脚本（粘贴导入 / 文件导入两条路径共用）。
+// nameHint 非空时优先用文件名做脚本名，否则用"导入_日期时间"。重名自动加序号，绝不覆盖已有脚本。
+- (void)saveImportedJSON:(NSString *)json nameHint:(NSString *)nameHint {
+    NSData *d = [json dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *root = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+    if (![root isKindOfClass:[NSDictionary class]]) { [self toast:@"JSON 格式不对，导入失败"]; return; }
+    NSArray *acts = [ACAction actionsFromArray:ACArr(root, @"动作列表", @"actions")];
+    if (!acts.count) { [self toast:@"脚本里没有动作"]; return; }
+
+    NSString *base = nameHint.length ? nameHint : [@"导入_" stringByAppendingString:
+        [NSDateFormatter localizedStringFromDate:[NSDate date]
+                                       dateStyle:NSDateFormatterShortStyle
+                                       timeStyle:NSDateFormatterShortStyle]];
+    base = [[base stringByReplacingOccurrencesOfString:@"/" withString:@"-"]
+                 stringByReplacingOccurrencesOfString:@":" withString:@"-"];
+    if ([base isEqualToString:@"当前配置"]) base = @"导入_当前配置";
+
+    // 重名加序号，避免覆盖用户已有脚本
+    NSString *name = base;
+    NSInteger seq = 2;
+    NSArray *existing = [[ACConfig shared] scriptNames];
+    while ([existing containsObject:name]) { name = [NSString stringWithFormat:@"%@ (%ld)", base, (long)seq++]; }
+
+    NSMutableDictionary *m = [root mutableCopy];
+    m[@"名称"] = name;
+    NSError *err = nil;
+    BOOL ok = [[ACConfig shared] saveScriptRaw:m name:name error:&err];
+    [self toast:ok ? [NSString stringWithFormat:@"已导入 %lu 个动作（%@）", (unsigned long)acts.count, name]
+                    : (err.localizedDescription ?: @"导入失败")];
+    [self reload];
+}
+
 - (void)importFromPasteboard {
     __weak typeof(self) weak = self;
     NSString *pasted = [UIPasteboard generalPasteboard].string;
@@ -385,25 +419,49 @@
          placeholder:@"粘贴完整 JSON" okTitle:@"导入并命名" onOK:^(NSString *v) {
         NSString *json = [v stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (json.length < 10) json = [UIPasteboard generalPasteboard].string ?: @"";
-        NSData *d = [json dataUsingEncoding:NSUTF8StringEncoding];
-        NSDictionary *root = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
-        if (![root isKindOfClass:[NSDictionary class]]) { [weak toast:@"JSON 格式不对，导入失败"]; return; }
-        NSArray *acts = [ACAction actionsFromArray:ACArr(root, @"动作列表", @"actions")];
-        if (!acts.count) { [weak toast:@"脚本里没有动作"]; return; }
-        NSString *name = [@"导入_" stringByAppendingString:
-            [NSDateFormatter localizedStringFromDate:[NSDate date]
-                                           dateStyle:NSDateFormatterShortStyle
-                                           timeStyle:NSDateFormatterShortStyle]];
-        name = [name stringByReplacingOccurrencesOfString:@"/" withString:@"-"];
-        name = [name stringByReplacingOccurrencesOfString:@":" withString:@"-"];
-        NSMutableDictionary *m = [root mutableCopy];
-        m[@"名称"] = name;
-        NSError *err = nil;
-        BOOL ok = [[ACConfig shared] saveScriptRaw:m name:name error:&err];
-        [weak toast:ok ? [NSString stringWithFormat:@"已导入 %lu 个动作（%@）", (unsigned long)acts.count, name]
-                        : (err.localizedDescription ?: @"导入失败")];
-        [weak reload];
+        [weak saveImportedJSON:json nameHint:nil];
     }];
+}
+
+#pragma mark - 文件导入（v10）
+
+// 从系统"文件"App 选 JSON 文件导入。用公开 UIDocumentPickerViewController +
+// UIDocumentPickerDelegate，不 hook 任何系统方法。
+- (void)importScriptFromFileInWindow:(UIWindow *)window {
+    if (!window) window = _host;
+    if (!window.rootViewController) { [self toast:@"无法打开文件选择器，请改用粘贴导入"]; return; }
+    _host = window;
+
+    // 统一用 initWithDocumentTypes:inMode: —— iOS 13~17 全程可用。
+    // iOS 14+ 虽标记 deprecated，但 Makefile 已带 -Wno-deprecated-declarations，
+    // 且它比 UTType 新 API 少一层 NSClassFromString 塞错类型的崩溃风险。
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"public.json", @"public.text"]
+                                                               inMode:UIDocumentPickerModeImport];
+#pragma clang diagnostic pop
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    _picker = picker;
+    [window.rootViewController presentViewController:picker animated:YES completion:nil];
+}
+
+// 选中文件：读数据 → 交公共导入逻辑。文件名（去扩展名）作为脚本名提示。
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    _picker = nil;
+    NSURL *url = urls.firstObject;
+    if (!url) { [self toast:@"未选择文件"]; return; }
+    BOOL secured = [url startAccessingSecurityScopedResource];
+    NSString *json = [NSString stringWithContentsOfURL:url encoding:NSUTF8StringEncoding error:nil];
+    if (secured) [url stopAccessingSecurityScopedResource];
+    if (!json.length) { [self toast:@"读取文件失败，或文件不是 UTF-8 文本"]; return; }
+    [self saveImportedJSON:json nameHint:url.lastPathComponent.stringByDeletingPathExtension];
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    _picker = nil;
 }
 
 #pragma mark - 单脚本操作
