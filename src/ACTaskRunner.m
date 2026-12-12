@@ -372,11 +372,24 @@ static void ACUnmarkActionActive(ACAction *a) {
     ACLog(@"动作「%@」%@ → 跳过该动作，脚本继续（累计 %ld 次）",
           label, reason, (long)self.failedActionCount);
     [self setHintOnMain:[NSString stringWithFormat:@"「%@」%@，已跳过继续", label, reason]];
+
+    // 识别类动作（识字/识图/识色）未命中是"探测"的正常结果，不是故障：
+    // 例如循环里的「结束检测」，没到最后一天本就该检测不到，下一动作照常执行。
+    // 旧版每轮都把超长备注当失败 toast 弹出来，配合 toast 运行中不消失，
+    // 顶部就一直挂着同一句话，用户误以为卡死。这类"未命中"只记日志、不弹提示。
+    BOOL recognitionMiss = (a.type == ACActionTypeFindText ||
+                            a.type == ACActionTypeFindImage ||
+                            a.type == ACActionTypeFindColor) &&
+                           [reason rangeOfString:@"没识别到"].location != NSNotFound;
+    if (recognitionMiss) return;
+
     if (_lastToastRound == _round) return;   // 每轮最多弹一次，避免刷屏
     _lastToastRound = _round;
+    // 备注可能是一整段配置说明，状态条只放短句，避免超长文本糊满屏幕
+    NSString *shortLabel = label.length > 16 ? [[label substringToIndex:16] stringByAppendingString:@"…"] : label;
     dispatch_async(dispatch_get_main_queue(), ^{
         [[ACFloatingPanel shared] flashToast:
-            [NSString stringWithFormat:@"「%@」%@ → 已跳过，脚本继续循环", label, reason]];
+            [NSString stringWithFormat:@"「%@」%@ → 已跳过，脚本继续循环", shortLabel, reason]];
     });
 }
 

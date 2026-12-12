@@ -72,6 +72,7 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
     NSInteger  _edgeSide;          // -1 左边缘 / +1 右边缘
     CGFloat    _edgeY;             // 长条吸附时的纵坐标
     NSInteger  _edgeCollapseToken; // 延迟收起的令牌：期间再碰球就作废本次收起
+    NSInteger  _toastToken;        // toast 令牌：上一条的延时收起不得误伤新提示
 }
 @property (nonatomic, strong) NSTimer *trailCleanupTimer;
 
@@ -458,11 +459,17 @@ static UIImage *ACWhiteArrowImage(void) {
 
 - (void)flashToast:(NSString *)text {
     dispatch_async(dispatch_get_main_queue(), ^{
+        NSInteger token = ++self->_toastToken;
         self->_status.text = text;
         self->_status.hidden = NO;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)),
+        // toast 是"临时提示"，执行中也必须到点收起。旧版只在 !running 时收起，
+        // 脚本一跑就是常驻，识别未命中每轮刷同一条长备注 → 看起来像"卡在某一步"。
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
-            if (![ACTaskRunner shared].running) self->_status.hidden = YES;
+            if (token != self->_toastToken) return;      // 已被更新的一条取代，不动
+            self->_status.hidden = YES;
+            // 执行中收起后立刻恢复"正在执行 第 N 轮"常驻状态，避免状态条空着
+            if ([ACTaskRunner shared].running) [self updateState];
         });
     });
 }
