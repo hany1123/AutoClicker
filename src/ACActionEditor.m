@@ -114,7 +114,7 @@ static ACCompactAlert *gACPresentedCompactAlert = nil;   // 展示期间强引�
 }
 - (void)presentFromWindow:(UIWindow *)host completion:(void (^)(void))completion {
     CGRect b = [UIScreen mainScreen].bounds;
-    CGFloat cw = MIN(304.0, b.size.width - 28);
+    CGFloat cw = MIN(256.0, b.size.width - 40);   // 收窄弹窗，输入框同步变短
     CGFloat fieldRow = 32.0, btnRow = 32.0;
     CGFloat needH = 38.0 + self.textFields.count * fieldRow + self.actions.count * btnRow + 12.0;
     CGFloat ch = MIN(b.size.height - 70.0, needH);
@@ -817,7 +817,7 @@ static UIView *ACAccessoryView(void) {
 // pairs: @[@[label, value], ...]；onSave 收到输入值数组
 // 视觉约定（对齐原版）：说明文字不进弹窗；字段名放在白框外的左侧标签，
 // 白框里只放真正要填写 / 已填写的值。
-#define kACTagW 92.0
+#define kACTagW 80.0
 #define kACEditorBoxTag 77101
 
 // 白框必须等 UIAlertController 完成布局后再画。
