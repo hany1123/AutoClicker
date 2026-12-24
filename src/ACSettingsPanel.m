@@ -385,8 +385,11 @@ static char kACFieldKey;
                     [weak refreshContent];
                 }];
         }];
-    [self switchRow:@"启动时自动载入默认配置" on:c.defaultOnLaunch changed:^(UIView *v) {
+    [self switchRow:@"无当前配置时载入默认配置" on:c.defaultOnLaunch changed:^(UIView *v) {
         [ACConfig shared].defaultOnLaunch = [(UISwitch *)v isOn];
+    }];
+    [self switchRow:@"识别未命中时跳过盲点（防界面跑偏）" on:c.guardBlindTap changed:^(UIView *v) {
+        [ACConfig shared].guardBlindTap = [(UISwitch *)v isOn];
     }];
     [self buttonRow:@"脚本管理（加载/另存/重命名/删除/导入导出）" action:^(UIView *v) {
         [[ACScriptManager shared] showInWindow:_host];
@@ -411,10 +414,10 @@ static char kACFieldKey;
         [[ACConfig shared] rebuildBuiltinDemoScript];
         [[ACFloatingPanel shared] flashToast:@"示范脚本已重置：精确模式=1、置信度=0.30，并已载入为当前配置"];
     }];
-    [self buttonRow:@"保存当前配置（自动保存）" action:^(UIView *v) {
+    [self buttonRow:@"保存当前配置（编辑已自动落盘）" action:^(UIView *v) {
         [[ACConfig shared] saveCurrentIfNeeded];
     }];
-    [self switchRow:@"自动保存当前配置，下次打开恢复" on:c.autoSave changed:^(UIView *v) {
+    [self switchRow:@"启动时恢复上次配置" on:c.autoSave changed:^(UIView *v) {
         [ACConfig shared].autoSave = [(UISwitch *)v isOn];
     }];
 
@@ -480,9 +483,9 @@ static char kACFieldKey;
     [self switchRow:blockJumpTitle on:c.blockJump changed:^(UIView *v) { [ACConfig shared].blockJump = [(UISwitch *)v isOn]; }];
     [self switchRow:@"自动关闭系统弹出界面" on:c.autoClosePopup changed:^(UIView *v) { [ACConfig shared].autoClosePopup = [(UISwitch *)v isOn]; }];
     [self switchRow:@"悬浮球显示" on:c.floatMode changed:^(UIView *v) { [ACConfig shared].floatMode = [(UISwitch *)v isOn]; }];
-    [self switchRow:@"贴边变白色长条（吸附隐藏）" on:c.floatEdge changed:^(UIView *v) {
+    [self switchRow:@"松手延迟收起（启动/靠边始终吸附）" on:c.floatEdge changed:^(UIView *v) {
         [ACConfig shared].floatEdge = [(UISwitch *)v isOn];
-        [[ACFloatingPanel shared] flashToast:@"拖到左右边缘，停留几秒后收成白色长条；点长条展开"];
+        [[ACFloatingPanel shared] flashToast:@"启动与靠边松手立即吸附；此开关仅管非靠边松手的延迟收起"];
     }];
     [self inputRow:@"贴边隐藏延迟（秒，0=立即）"
              value:[NSString stringWithFormat:@"%.1f", c.floatEdgeDelaySec]

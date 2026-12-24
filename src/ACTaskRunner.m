@@ -20,6 +20,7 @@
     NSInteger _lastToastRound; // 同一轮只弹一次失败提示，避免刷屏
     BOOL _roundBreakRequested; // 「停止」动作设为只结束本轮时，跳过本轮剩余动作
     NSTimeInterval _actionDeadlineUptime; // 当前动作的绝对截止时间（systemUptime），OCR 也受它约束
+    NSInteger _screenMatchState; // 0=未校验 1=识别命中界面匹配 -1=识别未命中界面不匹配（禁盲点）
 }
 @property (nonatomic, assign, readwrite) BOOL running;
 @property (nonatomic, assign, readwrite) NSInteger currentRound;
@@ -102,6 +103,7 @@
 
     _stopRequested = NO;
     _round = 0;
+    _screenMatchState = 0;
     self.failedActionCount = 0;
     _lastToastRound = 0;
     self.running = YES;
@@ -233,16 +235,17 @@
     while (!_stopRequested) {
         _round++;
         _roundBreakRequested = NO;
+        _screenMatchState = 0;   // 新轮次重新校验界面，不继承上一轮的失配门
         self.currentRound = _round;
         @try {
             [self runActions:self.currentActions depth:0];
             consecutiveCrashRounds = 0;
         } @catch (NSException *e) {
-            // 整轮异常也隔离：不终止脚本，下一轮照常从头开始循环
+            // 【v13】整轮异常也隔离且绝不强制停脚本：停止只由用户/停止动作/次数/关键词/定时触发
             consecutiveCrashRounds++;
-            ACLog(@"第 %ld 轮异常（%@）已隔离，继续下一轮", (long)_round, e.reason ?: e.name);
+            ACLog(@"第 %ld 轮异常（%@）已隔离，继续下一轮（连续 %ld 轮）",
+                  (long)_round, e.reason ?: e.name, (long)consecutiveCrashRounds);
             [self setHintOnMain:[NSString stringWithFormat:@"第 %ld 轮异常已跳过，循环继续", (long)_round]];
-            if (consecutiveCrashRounds >= 20) { ACLog(@"连续 20 轮异常，强制停止避免空转"); break; }
         }
         if (_stopRequested) break;
         if (self.overallRepeat > 0 && _round >= self.overallRepeat) break;
@@ -285,13 +288,38 @@ static void ACUnmarkActionActive(ACAction *a) {
 
 // 动作列表执行：逐个交给 runOneAction，任一动作没完成都不影响后面的动作，
 // 整轮跑完由外层 taskLoop 从头再来，直到整体轮数 / 停止动作 / 关键词 / 定时停止满足。
+// 【v13】界面匹配门：识别动作未命中时，跳过其后「坐标点击类」动作，避免盲点把界面带跑偏，
+// 造成后续识别动作连锁失效；跳过只记失败计数，绝不终止脚本。
 - (void)runActions:(NSArray<ACAction *> *)actions depth:(NSInteger)depth {
     // 对齐原版「执行动作列表:深度:」的反汇编上限 20 层（原来只有 4 层，深层子动作会被截断）
     if (depth > 20) { ACLog(@"子动作嵌套超过 20 层，已截断"); return; }
+    ACConfig *cfg = [ACConfig shared];
     NSUInteger total = actions.count;
     for (NSUInteger i = 0; i < total; i++) {
         if (_stopRequested || _roundBreakRequested) return;
-        [self runOneAction:actions[i] depth:depth ordinal:i + 1 total:total];
+        ACAction *a = actions[i];
+        BOOL isRec = (a.type == ACActionTypeFindText ||
+                      a.type == ACActionTypeFindImage ||
+                      a.type == ACActionTypeFindColor);
+        BOOL isBlind = (a.type == ACActionTypeTap ||
+                        a.type == ACActionTypeDoubleTap ||
+                        a.type == ACActionTypeLongPress ||
+                        a.type == ACActionTypeSwipe ||
+                        a.type == ACActionTypeRecord);
+        NSString *label = a.note.length ? a.note : ACActionTypeName(a.type);
+        if (isBlind && cfg.guardBlindTap && _screenMatchState < 0) {
+            self.failedActionCount++;
+            ACLog(@"界面与脚本不匹配（上一步识别未命中），跳过盲点动作「%@」→ 继续下一个动作", label);
+            [self setHintOnMain:[NSString stringWithFormat:@"界面不匹配，跳过盲点「%@」，继续后续动作", label]];
+            continue;
+        }
+        BOOL ok = [self runOneAction:a depth:depth ordinal:i + 1 total:total];
+        if (isRec) {
+            // 识别命中且自身点了目标 → 界面已变，后续坐标点击仍需重新校验
+            _screenMatchState = ok ? (a.clickTargetOnSuccess ? 0 : 1) : -1;
+        } else if (isBlind && ok) {
+            _screenMatchState = 0;
+        }
     }
 }
 
@@ -425,16 +453,19 @@ static void ACUnmarkActionActive(ACAction *a) {
         switch (a.type) {
             case ACActionTypeTap: {
                 NSArray<NSValue *> *pts = a.points.count ? a.points : @[[NSValue valueWithCGPoint:CGPointMake(a.x, a.y)]];
+                BOOL anyTapped = NO;
                 for (NSInteger i = 0; i < times && !_stopRequested; i++) {
                     NSUInteger tid = 200 + (NSUInteger)i;
                     for (NSValue *v in pts) {
                         CGPoint p = v.CGPointValue;
                         if (![self checkPoint:p action:a]) continue;
+                        anyTapped = YES;
                         [[ACFloatingPanel shared] showTapMarkerAt:p];
                         [[HIDTouch shared] tapAt:p holdMs:a.tapHoldMs touchID:tid];
                     }
                     if (![self cancellableWaitMs:a.perActionWaitMs]) return NO;
                 }
+                if (!anyTapped) return NO;   // 坐标全越界 = 动作未执行，判失败跳过，不算成功
                 break;
             }
             case ACActionTypeDoubleTap: {

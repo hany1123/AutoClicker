@@ -30,7 +30,8 @@
 @property (nonatomic, copy)   NSString *autoStopKeywords;  // 逗号分隔；OCR 命中任一关键词即自动停止
 @property (nonatomic, assign) NSInteger autoStopCheckMs;   // 停止检测间隔（毫秒），默认 1200
 @property (nonatomic, copy)   NSString *defaultScriptName; // 默认配置脚本（空=不指定）
-@property (nonatomic, assign) BOOL   defaultOnLaunch;      // 启动时把默认脚本载入当前配置
+@property (nonatomic, assign) BOOL   defaultOnLaunch;      // 仅在没有当前配置时载入默认脚本
+@property (nonatomic, assign) BOOL   guardBlindTap;        // 识别未命中时跳过后续坐标点击（防盲点跑偏界面）
 
 // 动作容错循环：某动作没命中/出异常时在超时窗口内重试，超时/失败一律跳过继续下一个动作，
 // 绝不终止整个脚本；整轮跑完再由外层循环从头再来，直到结束条件满足。
@@ -47,7 +48,7 @@
 - (NSArray<NSString *> *)stopKeywordArray;   // 逗号分隔字符串 → 关键词数组
 - (void)applyScriptMeta:(NSDictionary *)raw; // 加载脚本时应用整体次数/间隔/停止关键词
 - (BOOL)loadScriptIntoCurrent:(NSString *)name; // 把某个脚本加载成当前配置（动作+全部参数）
-- (void)loadDefaultScriptIfNeeded;            // 启动时载入默认配置
+- (void)loadDefaultScriptIfNeeded;            // 仅在无当前配置时载入默认脚本，绝不覆盖已编辑配置
 
 // ---------- 原版设置项 ----------
 @property (nonatomic, assign) BOOL   antiCapture;
@@ -61,7 +62,7 @@
 @property (nonatomic, assign) BOOL   touchRing;
 @property (nonatomic, copy)   NSString *touchText;
 @property (nonatomic, assign) BOOL   customIcon;
-@property (nonatomic, assign) BOOL   autoSave;
+@property (nonatomic, assign) BOOL   autoSave;           // 启动时是否恢复上次配置（编辑始终落盘）
 @property (nonatomic, assign) NSInteger timedStartSec;   // -1 关闭
 @property (nonatomic, assign) NSInteger timedStopSec;
 

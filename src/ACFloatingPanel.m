@@ -72,6 +72,7 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
     NSInteger  _edgeSide;          // -1 左边缘 / +1 右边缘
     CGFloat    _edgeY;             // 长条吸附时的纵坐标
     NSInteger  _edgeCollapseToken; // 延迟收起的令牌：期间再碰球就作废本次收起
+    NSInteger  _startupSnapToken;  // 启动吸附复核令牌：用户操作后作废后续复核
     NSInteger  _toastToken;        // toast 令牌：上一条的延时收起不得误伤新提示
 }
 @property (nonatomic, strong) NSTimer *trailCleanupTimer;
@@ -215,12 +216,24 @@ NSMutableString *gACHitDiag = nil;   // 窗口命中诊断（设置页可查看/
         [ACTaskRunner shared].onStateChanged = ^(BOOL running) { [weak updateState]; };
         [ACTaskRunner shared].onHighlight = ^(NSArray<NSValue *> *rects) { [weak drawHighlights:rects]; };
 
-        // 【v11】启动即吸附：开启「贴边收纳」时，插件一加载悬浮球就收成边缘白色长条，
-        // 不再先以蓝色圆球挡画面。点长条仍可展开菜单（ballTapped 里已处理）。
-        // 用 animated:NO 避免 App 启动瞬间长条从中间飞到边缘；直接就位。
-        if ([ACConfig shared].floatEdge && [ACConfig shared].floatMode) {
+        // 【v13】启动即吸附（强制）：只要悬浮球显示，加载后直接收成右缘白色长条，
+        // 不再受「贴边收纳」开关或 3 秒延迟影响；点长条仍可展开菜单。
+        if ([ACConfig shared].floatMode) {
             [self collapseBallToLeft:NO atY:bounds.size.height * 0.5 animated:NO];
             ACLog(@"启动即吸附：悬浮球已收为右边缘白色长条");
+            // 启动布局竞态复核：部分 App 在 dylib 载入时窗口尚未就绪，
+            // 0.6s/1.2s 两次幂等确认，期间用户操作过则作废，不会强行抢回。
+            NSInteger snapToken = ++self->_startupSnapToken;
+            for (int i = 1; i <= 2; i++) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * i * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    if (self->_startupSnapToken != snapToken) return;
+                    if (self->_edgeCollapsed || self->_menuShown || !self->_window) return;
+                    if (![ACConfig shared].floatMode || [ACTaskRunner shared].running) return;
+                    [self collapseBallToLeft:NO atY:self->_ball.center.y animated:NO];
+                    ACLog(@"启动即吸附复核：长条已就位");
+                });
+            }
         }
 
         ACLog(@"悬浮面板已挂载");
@@ -379,9 +392,9 @@ static UIImage *ACWhiteArrowImage(void) {
 - (void)applyStyle {
     ACConfig *c = [ACConfig shared];
     dispatch_async(dispatch_get_main_queue(), ^{
-        // 关掉「贴边收纳」时取消待收起，并把已经收起来的长条立刻展开
+        // 【v13】关掉「贴边收纳」只取消待收起，不把已收起的长条突然弹出；
+        // 长条由用户点开/拖动展开，避免设置变更或启动竞态把吸附态冲掉。
         if (!c.floatEdge) [self cancelEdgeCollapse];
-        if (self->_edgeCollapsed && !c.floatEdge) [self expandBallAnimated:NO];
         self->_trailLayer.hidden = !c.touchTrail;
         [self applyBallLook];
     });
@@ -438,6 +451,7 @@ static UIImage *ACWhiteArrowImage(void) {
 
 - (void)ballTapped:(UIButton *)b {
     [self cancelEdgeCollapse];   // 用户点了球，取消待收起
+    self->_startupSnapToken++;   // 用户已接手，作废启动吸附复核
     // 录制中：点悬浮球 = 停止录制，事件写回动作编辑器
     if ([ACRecorder shared].recording) {
         [[ACRecorder shared] stopRecording];
@@ -505,13 +519,13 @@ static UIImage *ACWhiteArrowImage(void) {
         case 105: [self openScriptManager]; break;
         case 106: [ACConfig shared].floatMode = NO; [self applyStyle]; break;
     }
-    // 【v11】菜单操作后重新吸附：点长条展开菜单→操作完→自动收回边缘长条，
-    // 保持"启动即吸附"的全程体验。执行中/打开二级面板时保持圆球（便于急停/操作）。
+    // 【v13】菜单操作后重新吸附：点长条展开菜单→操作完→立刻收回边缘长条。
+    // 执行中/打开二级面板时暂保持圆球（便于急停/操作），二级面板关闭时再回收。
     BOOL openedSubPanel = (tag == 101 || tag == 104 || tag == 105);   // 编辑器/设置/脚本管理
     BOOL nowRunning = [ACTaskRunner shared].running;
-    if (!openedSubPanel && !nowRunning && [ACConfig shared].floatEdge && [ACConfig shared].floatMode) {
-        if (_edgeCollapsed) [self collapseBallToLeft:(_edgeSide < 0) atY:_edgeY animated:YES];
-        else [self scheduleEdgeCollapse:(_edgeSide < 0) atY:_edgeY];
+    if (!openedSubPanel && !nowRunning && [ACConfig shared].floatMode) {
+        [self collapseBallToLeft:(_edgeSide < 0) atY:(_edgeY > 0 ? _edgeY : [UIScreen mainScreen].bounds.size.height * 0.5)
+                        animated:YES];
     }
 }
 
@@ -575,6 +589,12 @@ static UIImage *ACWhiteArrowImage(void) {
                 if (canKey) [app makeKeyWindow];
             }
         }
+        // 二级面板（编辑器/设置/脚本管理）关闭后重新吸附，保持全程边缘长条态
+        if ([ACConfig shared].floatMode && ![ACTaskRunner shared].running && !self->_menuShown) {
+            [self collapseBallToLeft:(self->_edgeSide < 0)
+                                atY:(self->_edgeY > 0 ? self->_edgeY : [UIScreen mainScreen].bounds.size.height * 0.5)
+                            animated:YES];
+        }
     });
 }
 
@@ -588,6 +608,8 @@ static UIImage *ACWhiteArrowImage(void) {
 - (void)ballPanned:(UIPanGestureRecognizer *)g {
     static CGPoint start;
     if (g.state == UIGestureRecognizerStateBegan) {
+        self->_startupSnapToken++;   // 用户开始拖动，作废启动吸附复核
+        [self cancelEdgeCollapse];
         // 长条也能直接拖动：先展开成圆球再拖，避免细条抓不住
         if (_edgeCollapsed) [self expandBallAnimated:NO];
         start = _ball.center;
@@ -597,13 +619,26 @@ static UIImage *ACWhiteArrowImage(void) {
     _ball.center = CGPointMake(start.x + t.x, start.y + t.y);
     if (g.state == UIGestureRecognizerStateEnded) {
         CGRect b = [UIScreen mainScreen].bounds;
-        BOOL left = _ball.center.x < b.size.width / 2;
+        // 【v13】按「球边缘到屏幕边的距离」判近边，不用中心点：
+        // 球宽 48pt，中心距边 30pt 时一侧边缘已贴到 6pt 内，靠边判定必须看边缘间距。
+        CGRect f = _ball.frame;
+        CGFloat leftGap  = CGRectGetMinX(f);
+        CGFloat rightGap = CGRectGetMaxX(b) - CGRectGetMaxX(f);
+        BOOL nearEdge = (leftGap <= 60 || rightGap <= 60);
+        BOOL left = nearEdge ? (leftGap <= rightGap) : (_ball.center.x < b.size.width / 2);
         CGFloat x = left ? 30 : b.size.width - 30;
         CGFloat y = MIN(MAX(_ball.center.y, 60), b.size.height - 60);
+        if (nearEdge) {
+            // 靠边松手即吸附：0 延迟、不看开关与执行态（急停仍可用音量键/点长条展开）
+            [self cancelEdgeCollapse];
+            [self collapseBallToLeft:left atY:y animated:YES];
+            [self positionMenuAtX:x y:y];
+            return;
+        }
         [UIView animateWithDuration:0.25 animations:^{
             self->_ball.center = CGPointMake(x, y);
         } completion:^(BOOL finished) {
-            // 先保持圆球可见 N 秒（默认 3 秒，设置页可改），再自动收成白色长条
+            // 非靠边松手：先保持圆球可见 N 秒（默认 3 秒，设置页可改），再自动收成白色长条
             if ([ACConfig shared].floatEdge) [self scheduleEdgeCollapse:left atY:y];
         }];
         [self positionMenuAtX:x y:y];

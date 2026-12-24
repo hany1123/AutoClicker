@@ -70,6 +70,7 @@ static NSString * const kACKeyActionRetryMs      = @"LBB5_动作重试间隔毫�
 static NSString * const kACKeyActionSkipOnFail   = @"LBB5_动作失败后继续";      // 已废弃：失败一律跳过继续，不再停脚本
 static NSString * const kACKeyActionTimeout      = @"LBB5_单动作超时毫秒";      // 单动作等待多久没完成就跳下一个
 static NSString * const kACKeyFloatEdgeDelay     = @"LBB5_贴边隐藏延迟秒";      // 松手后保持圆球可见几秒再收成长条，默认 3 秒
+static NSString * const kACKeyGuardBlindTap      = @"LBB5_识别未命中跳过盲点";  // 防界面跑偏，默认开
 
 // ---------- 通知 ----------
 static NSString * const kACNotifyRunnerState     = @"LBB5_整体任务执行状态变更通知";

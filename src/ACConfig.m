@@ -77,6 +77,7 @@ static NSString * const kACScriptFolder      = @"连点器5.0配置/脚本";
     _touchText       = [self stringFor:kACKeyTouchText def:@"点"] ?: @"点";
     _customIcon      = [self boolFor:kACKeyCustomIcon def:NO];
     _autoSave        = [self boolFor:kACKeyAutoSave def:YES];
+    _guardBlindTap   = [self boolFor:kACKeyGuardBlindTap def:YES];
     _overallRepeat   = [self intFor:kACKeyOverallRepeat def:0];
     _timedStartSec   = [self intFor:kACKeyTimedStart def:-1];
     _timedStopSec    = [self intFor:kACKeyTimedStop def:-1];
@@ -138,6 +139,7 @@ AC_BOOL_PROP(_touchTrail,      TouchTrail,      kACKeyTouchTrail)
 AC_BOOL_PROP(_touchRing,       TouchRing,       kACKeyTouchRing)
 AC_BOOL_PROP(_customIcon,      CustomIcon,      kACKeyCustomIcon)
 AC_BOOL_PROP(_autoSave,        AutoSave,        kACKeyAutoSave)
+AC_BOOL_PROP(_guardBlindTap,   GuardBlindTap,   kACKeyGuardBlindTap)
 AC_BOOL_PROP(_autoStartEnabled,           AutoStartEnabled,           kACKeyAutoStartEnabled)
 AC_BOOL_PROP(_autoStartOnEveryForeground, AutoStartOnEveryForeground, kACKeyAutoStartReentry)
 AC_BOOL_PROP(_autoStartOnlyOnce,          AutoStartOnlyOnce,          kACKeyAutoStartOnlyOnce)
@@ -250,8 +252,9 @@ AC_STR_PROP(_defaultScriptName,     DefaultScriptName,     kACKeyDefaultScript)
 
 #pragma mark - 自动保存 / 恢复
 
+// 【v13】编辑即落盘：不再受「启动时恢复上次配置」开关门闩，
+// 杜绝"改完动作退出再进配置就没了"。只有写盘失败才打日志。
 - (void)saveCurrentIfNeeded {
-    if (!self.autoSave) return;
     NSString *path = [[self scriptsDirectory] stringByAppendingPathComponent:kACCurrentConfigFile];
     NSDictionary *root = @{@"格式版本": @(3),
                            @"名称": @"当前配置",
@@ -265,10 +268,14 @@ AC_STR_PROP(_defaultScriptName,     DefaultScriptName,     kACKeyDefaultScript)
                            @"动作失败后继续": @(_skipFailedAction),
                            @"动作列表": [ACAction dictionariesFromActions:_actions]};
     NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
-    [data writeToFile:path options:NSDataWritingAtomic error:nil];
+    NSError *err = nil;
+    if (!data || ![data writeToFile:path options:NSDataWritingAtomic error:&err]) {
+        ACLog(@"当前配置落盘失败：%@", err.localizedDescription);
+    }
 }
 
 - (void)restoreCurrentIfNeeded {
+    if (!self.autoSave) return;   // 开关语义：启动时是否恢复上次配置（不影响编辑落盘）
     NSString *path = [[self scriptsDirectory] stringByAppendingPathComponent:kACCurrentConfigFile];
     NSData *data = [NSData dataWithContentsOfFile:path];
     if (!data) return;
@@ -321,6 +328,8 @@ AC_STR_PROP(_defaultScriptName,     DefaultScriptName,     kACKeyDefaultScript)
     [ud setInteger:_actionRetryIntervalMs forKey:kACKeyActionRetryMs];
     [ud setInteger:_actionTimeoutMs forKey:kACKeyActionTimeout];
     [ud setBool:_skipFailedAction forKey:kACKeyActionSkipOnFail];
+    [ud setInteger:_overallRepeat forKey:kACKeyOverallRepeat];
+    [ud setInteger:_roundIntervalMs forKey:kACKeyRoundInterval];
 }
 
 // 把某个脚本加载成「当前配置」：动作列表 + 整体次数 + 每轮间隔 + 停止关键词
@@ -338,6 +347,11 @@ AC_STR_PROP(_defaultScriptName,     DefaultScriptName,     kACKeyDefaultScript)
 
 - (void)loadDefaultScriptIfNeeded {
     if (!_defaultOnLaunch || !_defaultScriptName.length) return;
+    // 【v13】绝不覆盖已保存的当前配置：退出重进丢配置的决定性根因，
+    // 是 ACAutoStart.begin 每次启动都把「默认配置」载入并覆写 当前配置.json。
+    // 默认脚本仅在还没有当前配置（首次启动）时生效；手动切换请到「脚本管理」。
+    NSString *path = [[self scriptsDirectory] stringByAppendingPathComponent:kACCurrentConfigFile];
+    if ([[NSFileManager defaultManager] fileExistsAtPath:path]) return;
     if (![self loadScriptIntoCurrent:_defaultScriptName]) {
         ACLog(@"默认配置「%@」读取失败，保留当前配置", _defaultScriptName);
     }
