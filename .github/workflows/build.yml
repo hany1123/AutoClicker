@@ -9,6 +9,11 @@ on:
   push:
     branches: [main, master]
   workflow_dispatch:
+    inputs:
+      dump_b64:
+        description: '把产物以 base64 输出到日志（GitHub Artifacts 配额满时的兜底通道）'
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -133,6 +138,18 @@ jobs:
           else
             echo "跳过 deb 后处理（巨魔注入请直接用裸 dylib）"
           fi
+
+      - name: 产物 base64 兜底（手动勾选 dump_b64 时输出）
+        if: ${{ inputs.dump_b64 }}
+        run: |
+          V=$(cat VERSION | tr -d '[:space:]')
+          for f in "out/AutoClicker_${V}.dylib" "out/AutoClicker_NoHooks_${V}.dylib" \
+                   "out/AutoClicker_Probe_${V}.dylib" out/deb/*.deb; do
+            [ -f "$f" ] || continue
+            echo "AC_B64_START $(basename "$f")"
+            base64 -i "$f"
+            echo "AC_B64_END $(basename "$f")"
+          done
 
       - name: 上传 A / 完整版（去 Substrate）
         uses: actions/upload-artifact@v4
