@@ -50,6 +50,159 @@ static NSString *ACShortLabel(NSString *label) {
     return [label substringToIndex:MIN(6, label.length)];
 }
 
+#pragma mark - 紧凑编辑弹窗（v15：13pt 字 / 30pt 行高，替代系统 UIAlertController 的超长按钮列表）
+// 系统 UIAlertController 按钮行高固定 44pt、字号 17pt，识别类动作 10+ 按钮会把弹窗撑满屏，
+// 且长列表偶发下方按钮文字延迟绘制（需滚动才出现）。这里用自绘紧凑面板彻底消除。
+@interface ACCompactAction : NSObject
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, assign) UIAlertActionStyle style;
+@property (nonatomic, copy) void (^handler)(ACCompactAction *a);
++ (instancetype)actionWithTitle:(NSString *)title style:(UIAlertActionStyle)style
+                        handler:(void (^)(ACCompactAction *a))handler;
+@end
+@implementation ACCompactAction
++ (instancetype)actionWithTitle:(NSString *)title style:(UIAlertActionStyle)style
+                        handler:(void (^)(ACCompactAction *a))handler {
+    ACCompactAction *o = [[self alloc] init];
+    o.title = title; o.style = style; o.handler = handler;
+    return o;
+}
+@end
+
+@interface ACCompactAlert : NSObject
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, copy) NSString *message;
+@property (nonatomic, strong) NSMutableArray<UITextField *> *textFields;
+@property (nonatomic, strong) NSMutableArray<ACCompactAction *> *actions;
++ (instancetype)alertControllerWithTitle:(NSString *)title message:(NSString *)message
+                          preferredStyle:(UIAlertControllerStyle)style;
+- (void)addTextFieldWithConfigurationHandler:(void (^)(UITextField *tf))handler;
+- (void)addAction:(ACCompactAction *)action;
+- (void)presentFromWindow:(UIWindow *)host completion:(void (^)(void))completion;
+- (void)dismissViewControllerAnimated:(BOOL)animated completion:(void (^)(void))completion;
+@end
+
+@interface ACCompactKeyWindow : UIWindow
+@end
+@implementation ACCompactKeyWindow
+- (BOOL)canBecomeKeyWindow { return YES; }
+@end
+
+static ACCompactAlert *gACPresentedCompactAlert = nil;   // 展示期间强引用，防止局部对象释放后窗口消失
+@implementation ACCompactAlert {
+    UIWindow *_win;
+}
++ (instancetype)alertControllerWithTitle:(NSString *)title message:(NSString *)message
+                          preferredStyle:(UIAlertControllerStyle)style {
+    ACCompactAlert *o = [[self alloc] init];
+    o.title = title; o.message = message;
+    o.textFields = [NSMutableArray array];
+    o.actions = [NSMutableArray array];
+    return o;
+}
+- (void)addTextFieldWithConfigurationHandler:(void (^)(UITextField *tf))handler {
+    UITextField *tf = [[UITextField alloc] initWithFrame:CGRectMake(0, 0, 260, 28)];
+    tf.borderStyle = UITextBorderStyleNone;
+    tf.backgroundColor = [UIColor clearColor];
+    tf.textColor = [UIColor colorWithWhite:0.13 alpha:1];
+    tf.font = [UIFont systemFontOfSize:12];
+    if (handler) handler(tf);
+    [self.textFields addObject:tf];
+}
+- (void)addAction:(ACCompactAction *)action {
+    if (action) [self.actions addObject:action];
+}
+- (void)presentFromWindow:(UIWindow *)host completion:(void (^)(void))completion {
+    CGRect b = [UIScreen mainScreen].bounds;
+    CGFloat cw = MIN(304.0, b.size.width - 28);
+    CGFloat fieldRow = 32.0, btnRow = 32.0;
+    CGFloat needH = 38.0 + self.textFields.count * fieldRow + self.actions.count * btnRow + 12.0;
+    CGFloat ch = MIN(b.size.height - 70.0, needH);
+    ACCompactKeyWindow *w = [[ACCompactKeyWindow alloc] initWithFrame:b];
+    w.windowLevel = UIWindowLevelAlert + 70;
+    w.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.35];
+    w.rootViewController = [[UIViewController alloc] init];
+    w.rootViewController.view.backgroundColor = [UIColor clearColor];
+    w.hidden = NO;
+    w.accessibilityIdentifier = @"LBB5_AC_WINDOW";
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) { w.windowScene = (UIWindowScene *)scene; break; }
+        }
+    }
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake((b.size.width - cw) / 2,
+                                                            (b.size.height - ch) / 2, cw, ch)];
+    card.backgroundColor = [UIColor colorWithWhite:0.22 alpha:0.97];
+    card.layer.cornerRadius = 12;
+    card.clipsToBounds = YES;
+    [w addSubview:card];
+    _win = w;
+
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, cw, ch)];
+    [card addSubview:scroll];
+    gACPresentedCompactAlert = self;
+    CGFloat y = 6;
+    UILabel *head = [[UILabel alloc] initWithFrame:CGRectMake(12, y, cw - 24, 26)];
+    head.text = self.title ?: @"";
+    head.textColor = [UIColor whiteColor];
+    head.font = [UIFont boldSystemFontOfSize:14];
+    head.textAlignment = NSTextAlignmentCenter;
+    [scroll addSubview:head];
+    y += 32;
+    if (self.message.length) {
+        UILabel *msg = [[UILabel alloc] initWithFrame:CGRectMake(12, y, cw - 24, 20)];
+        msg.text = self.message;
+        msg.textColor = [UIColor colorWithWhite:0.78 alpha:1];
+        msg.font = [UIFont systemFontOfSize:11];
+        msg.textAlignment = NSTextAlignmentCenter;
+        [scroll addSubview:msg];
+        y += 24;
+    }
+    for (UITextField *tf in self.textFields) {
+        tf.frame = CGRectMake(10, y, cw - 20, 28);
+        [scroll addSubview:tf];
+        y += fieldRow;
+    }
+    for (ACCompactAction *act in self.actions) {
+        UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+        btn.frame = CGRectMake(0, y, cw, btnRow - 2);
+        [btn setTitle:act.title ?: @"" forState:UIControlStateNormal];
+        btn.titleLabel.font = [UIFont systemFontOfSize:13];
+        btn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentCenter;
+        UIColor *tc = [UIColor whiteColor];
+        if (act.style == UIAlertActionStyleDestructive)
+            tc = [UIColor colorWithRed:1.0 green:0.34 blue:0.32 alpha:1];
+        else if (act.style == UIAlertActionStyleCancel)
+            tc = [UIColor colorWithWhite:0.78 alpha:1];
+        [btn setTitleColor:tc forState:UIControlStateNormal];
+        btn.backgroundColor = [UIColor clearColor];
+        [btn addTarget:self action:@selector(compactActionTapped:) forControlEvents:UIControlEventTouchUpInside];
+        btn.tag = (NSInteger)[self.actions indexOfObject:act];
+        [scroll addSubview:btn];
+        y += btnRow;
+        UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(10, y - 2, cw - 20, 0.5)];
+        sep.backgroundColor = [UIColor colorWithWhite:0.38 alpha:0.7];
+        [scroll addSubview:sep];
+    }
+    scroll.contentSize = CGSizeMake(cw, y + 6);
+    [w makeKeyAndVisible];
+    if (completion) completion();
+}
+- (void)compactActionTapped:(UIButton *)sender {
+    ACCompactAction *act = sender.tag >= 0 && sender.tag < (NSInteger)self.actions.count
+        ? self.actions[sender.tag] : nil;
+    [self dismissViewControllerAnimated:NO completion:^{
+        if (act && act.handler) act.handler(act);
+    }];
+}
+- (void)dismissViewControllerAnimated:(BOOL)animated completion:(void (^)(void))completion {
+    if (gACPresentedCompactAlert == self) gACPresentedCompactAlert = nil;
+    _win.hidden = YES;
+    _win = nil;
+    if (completion) completion();
+}
+@end
+
 @interface ACActionEditor () <UITableViewDataSource, UITableViewDelegate> {
     UIWindow  *_host;
     UIView    *_mask;
@@ -113,7 +266,7 @@ static NSString *ACShortLabel(NSString *label) {
     ACAction    *_colorEditorAction;
     NSInteger    _colorEditorIndex;
 }
-- (void)applyEditorBoxes:(UIAlertController *)ac;
+- (void)applyEditorBoxes:(ACCompactAlert *)ac;
 - (NSMutableArray<ACAction *> *)currentActions;
 - (void)openSuccessActionsFor:(ACAction *)parent;
 - (void)popList;
@@ -127,7 +280,7 @@ static NSString *ACShortLabel(NSString *label) {
 - (void)editActionFull:(ACAction *)a index:(NSInteger)idx;
 - (void)applyEditFields:(NSArray<NSString *> *)v toAction:(ACAction *)a specCount:(NSInteger)n;
 - (void)testOCRForAction:(ACAction *)a index:(NSInteger)idx
-                   alert:(UIAlertController *)ac specCount:(NSInteger)spec;
+                   alert:(id)ac specCount:(NSInteger)spec;
 - (void)showOCRResult:(NSArray<ACHit *> *)hits lines:(NSArray<NSString *> *)lines
                 error:(NSString *)err action:(ACAction *)a index:(NSInteger)idx
          patternMode:(BOOL)patternMode patternBest:(double)patternBest;
@@ -150,7 +303,7 @@ static NSString *ACShortLabel(NSString *label) {
 - (void)captureTemplateInRect:(CGRect)r forAction:(ACAction *)a index:(NSInteger)idx;
 - (void)reopenEditorForAction:(ACAction *)a index:(NSInteger)idx host:(UIWindow *)host;
 - (void)testRecognitionForAction:(ACAction *)a index:(NSInteger)idx
-                           alert:(UIAlertController *)ac specCount:(NSInteger)spec;
+                           alert:(id)ac specCount:(NSInteger)spec;
 - (void)showRecognitionResult:(NSString *)text action:(ACAction *)a index:(NSInteger)idx;
 - (void)longPressReorder:(UILongPressGestureRecognizer *)g;
 - (void)askDeleteActionAtIndex:(NSInteger)idx;
@@ -672,7 +825,7 @@ static UIView *ACAccessoryView(void) {
 // 结果白框冲出弹窗右边界、leftView 又把值挤到只剩一个字符（截图里置信度只剩「5」）。
 // 现在改成 present 完成回调里读真实 tf.bounds，白框只覆盖右侧值区，
 // 之后靠 autoresizingMask 跟随 tf 尺寸变化，键盘弹出 / 转屏都不会再错位。
-- (void)applyEditorBoxes:(UIAlertController *)ac {
+- (void)applyEditorBoxes:(ACCompactAlert *)ac {
     for (UITextField *tf in ac.textFields) {
         CGFloat w = CGRectGetWidth(tf.bounds), h = CGRectGetHeight(tf.bounds);
         if (w < 40.0 || h < 10.0) continue;
@@ -702,8 +855,8 @@ static UIView *ACAccessoryView(void) {
 - (void)runEditor:(NSString *)title
            fields:(NSArray *)pairs
            onSave:(void (^)(NSArray<NSString *> *vals))onSave
-            extra:(void (^)(UIAlertController *ac))extraBlock {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:title
+            extra:(void (^)(ACCompactAlert *ac))extraBlock {
+    ACCompactAlert *ac = [ACCompactAlert alertControllerWithTitle:title
         message:nil preferredStyle:UIAlertControllerStyleAlert];
     NSArray<NSString *> *marks = @[@"①", @"②", @"③", @"④", @"⑤", @"⑥",
                                    @"⑦", @"⑧", @"⑨", @"⑩"];
@@ -740,8 +893,8 @@ static UIView *ACAccessoryView(void) {
             tf.leftViewMode = UITextFieldViewModeAlways;
         }];
     }
-    [ac addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *a) {
+    [ac addAction:[ACCompactAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault
+        handler:^(ACCompactAction *a) {
             NSMutableArray<NSString *> *vals = [NSMutableArray array];
             for (UITextField *tf in ac.textFields) [vals addObject:tf.text ?: @""];
             onSave(vals);
@@ -749,12 +902,10 @@ static UIView *ACAccessoryView(void) {
             [self reload];
         }]];
     if (extraBlock) extraBlock(ac);
-    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[ACCompactAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weak = self;
-    [_host.rootViewController presentViewController:ac animated:YES completion:^{
-        ACApplyAlertTint(ac);
-        [weak applyEditorBoxes:ac];
-    }];
+    (void)weak;
+    [ac presentFromWindow:_host completion:^{ [self applyEditorBoxes:ac]; }];
 }
 
 - (void)moveUp:(NSInteger)idx {
@@ -1985,7 +2136,7 @@ static NSArray *ACColorsFromString(NSString *s) {
         onSave:^(NSArray<NSString *> *vals) {
             [weak applyEditFields:vals toAction:a specCount:spec];
         }
-        extra:^(UIAlertController *ac) {
+        extra:^(ACCompactAlert *ac) {
             // 离开弹窗去屏幕框选/取色/测试之前，先把框里改过的值写回动作，避免白填
             void (^commitFields)(void) = ^{
                 NSMutableArray<NSString *> *vals = [NSMutableArray array];
@@ -2007,8 +2158,8 @@ static NSArray *ACColorsFromString(NSString *s) {
             };
             if (a.type == ACActionTypeTap || a.type == ACActionTypeDoubleTap ||
                 a.type == ACActionTypeLongPress) {
-                [ac addAction:[UIAlertAction actionWithTitle:@"在屏幕上选点击坐标" style:UIAlertActionStyleDefault
-                    handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"在屏幕上选点击坐标" style:UIAlertActionStyleDefault
+                    handler:^(ACCompactAction *t) {
                         commitXY();
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak pickPoint:^(CGPoint p) {
@@ -2019,8 +2170,8 @@ static NSArray *ACColorsFromString(NSString *s) {
                         }];
                     }]];
                 if (a.type == ACActionTypeTap) {
-                    [ac addAction:[UIAlertAction actionWithTitle:@"追加多点坐标" style:UIAlertActionStyleDefault
-                        handler:^(UIAlertAction *t) {
+                    [ac addAction:[ACCompactAction actionWithTitle:@"追加多点坐标" style:UIAlertActionStyleDefault
+                        handler:^(ACCompactAction *t) {
                             commitXY();
                             [ac dismissViewControllerAnimated:YES completion:^{
                                 [weak pickPoint:^(CGPoint p) {
@@ -2030,21 +2181,21 @@ static NSArray *ACColorsFromString(NSString *s) {
                                 }];
                             }];
                         }]];
-                    [ac addAction:[UIAlertAction actionWithTitle:@"清空多点坐标" style:UIAlertActionStyleDefault
-                        handler:^(UIAlertAction *t) { [a.points removeAllObjects];
+                    [ac addAction:[ACCompactAction actionWithTitle:@"清空多点坐标" style:UIAlertActionStyleDefault
+                        handler:^(ACCompactAction *t) { [a.points removeAllObjects];
                             [[ACConfig shared] saveCurrentIfNeeded]; [weak editActionFull:a index:idx]; }]];
                 }
             }
             if (a.type == ACActionTypeSwipe) {
-                [ac addAction:[UIAlertAction actionWithTitle:@"选滑动起点" style:UIAlertActionStyleDefault
-                    handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"选滑动起点" style:UIAlertActionStyleDefault
+                    handler:^(ACCompactAction *t) {
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak pickPoint:^(CGPoint p) { a.swipeStart = p;
                                 [[ACConfig shared] saveCurrentIfNeeded]; [weak editActionFull:a index:idx]; }];
                         }];
                     }]];
-                [ac addAction:[UIAlertAction actionWithTitle:@"选滑动终点" style:UIAlertActionStyleDefault
-                    handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"选滑动终点" style:UIAlertActionStyleDefault
+                    handler:^(ACCompactAction *t) {
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak pickPoint:^(CGPoint p) { a.swipeEnd = p;
                                 [[ACConfig shared] saveCurrentIfNeeded]; [weak editActionFull:a index:idx]; }];
@@ -2052,15 +2203,15 @@ static NSArray *ACColorsFromString(NSString *s) {
                     }]];
             }
             if (a.type == ACActionTypeFindColor) {
-                [ac addAction:[UIAlertAction actionWithTitle:@"屏幕取色" style:UIAlertActionStyleDefault
-                    handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"屏幕取色" style:UIAlertActionStyleDefault
+                    handler:^(ACCompactAction *t) {
                         commitFields();
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak startColorPickForAction:a index:idx];
                         }];
                     }]];
-                [ac addAction:[UIAlertAction actionWithTitle:@"只加坐标" style:UIAlertActionStyleDefault
-                    handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"只加坐标" style:UIAlertActionStyleDefault
+                    handler:^(ACCompactAction *t) {
                         commitFields();
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak pickPoint:^(CGPoint p) {
@@ -2072,22 +2223,22 @@ static NSArray *ACColorsFromString(NSString *s) {
                             }];
                         }];
                     }]];
-                [ac addAction:[UIAlertAction actionWithTitle:@"识色测试"
-                    style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"识色测试"
+                    style:UIAlertActionStyleDefault handler:^(ACCompactAction *t) {
                         commitFields();
                         [weak testRecognitionForAction:a index:idx alert:ac specCount:spec];
                     }]];
             }
             if (a.type == ACActionTypeFindImage) {
-                [ac addAction:[UIAlertAction actionWithTitle:@"屏幕框选图案做模板" style:UIAlertActionStyleDefault
-                    handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"屏幕框选图案做模板" style:UIAlertActionStyleDefault
+                    handler:^(ACCompactAction *t) {
                         commitFields();
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak pickRect:^(CGRect r) { [weak captureTemplateInRect:r forAction:a index:idx]; }];
                         }];
                     }]];
-                [ac addAction:[UIAlertAction actionWithTitle:@"屏幕选区域中心" style:UIAlertActionStyleDefault
-                    handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"屏幕选区域中心" style:UIAlertActionStyleDefault
+                    handler:^(ACCompactAction *t) {
                         commitFields();
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak pickPoint:^(CGPoint p) {
@@ -2098,21 +2249,21 @@ static NSArray *ACColorsFromString(NSString *s) {
                             }];
                         }];
                     }]];
-                [ac addAction:[UIAlertAction actionWithTitle:@"识图测试"
-                    style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"识图测试"
+                    style:UIAlertActionStyleDefault handler:^(ACCompactAction *t) {
                         commitFields();
                         [weak testRecognitionForAction:a index:idx alert:ac specCount:spec];
                     }]];
-                [ac addAction:[UIAlertAction actionWithTitle:@"清空所有模板" style:UIAlertActionStyleDestructive
-                    handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"清空所有模板" style:UIAlertActionStyleDestructive
+                    handler:^(ACCompactAction *t) {
                         [a.imageBase64 removeAllObjects];
                         [a.regions removeAllObjects];
                         [[ACConfig shared] saveCurrentIfNeeded];
                         [weak reload];
                         [[ACFloatingPanel shared] flashToast:@"模板已清空，可以重新框选"];
                     }]];
-                [ac addAction:[UIAlertAction actionWithTitle:@"从剪贴板导入" style:UIAlertActionStyleDefault
-                    handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"从剪贴板导入" style:UIAlertActionStyleDefault
+                    handler:^(ACCompactAction *t) {
                         NSString *s = [UIPasteboard generalPasteboard].string ?: @"";
                         if (s.length > 20) {
                             [a.imageBase64 addObject:s];
@@ -2122,12 +2273,12 @@ static NSArray *ACColorsFromString(NSString *s) {
                     }]];
             }
             if (a.type == ACActionTypeRecord) {
-                [ac addAction:[UIAlertAction actionWithTitle:@"重新录制" style:UIAlertActionStyleDefault
-                    handler:^(UIAlertAction *t) { [weak startRecordingFor:a]; }]];
+                [ac addAction:[ACCompactAction actionWithTitle:@"重新录制" style:UIAlertActionStyleDefault
+                    handler:^(ACCompactAction *t) { [weak startRecordingFor:a]; }]];
             }
             if (a.type == ACActionTypeFindText) {
-                [ac addAction:[UIAlertAction actionWithTitle:@"框选文字图案"
-                    style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"框选文字图案"
+                    style:UIAlertActionStyleDefault handler:^(ACCompactAction *t) {
                         commitFields();
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak pickRect:^(CGRect r) {
@@ -2135,8 +2286,8 @@ static NSArray *ACColorsFromString(NSString *s) {
                             }];
                         }];
                     }]];
-                [ac addAction:[UIAlertAction actionWithTitle:@"图案测试"
-                    style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"图案测试"
+                    style:UIAlertActionStyleDefault handler:^(ACCompactAction *t) {
                         commitFields();
                         if (!a.imageBase64.count) {
                             [[ACFloatingPanel shared] flashToast:@"先点「框选文字图案」框一张"];
@@ -2144,22 +2295,22 @@ static NSArray *ACColorsFromString(NSString *s) {
                         }
                         [weak testRecognitionForAction:a index:idx alert:ac specCount:spec];
                     }]];
-                [ac addAction:[UIAlertAction actionWithTitle:@"查看文字图案"
+                [ac addAction:[ACCompactAction actionWithTitle:@"查看文字图案"
                     style:UIAlertActionStyleDefault
-                    handler:^(UIAlertAction *t) {
+                    handler:^(ACCompactAction *t) {
                         commitFields();
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak previewTemplatesFor:a index:idx];
                         }];
                     }]];
-                [ac addAction:[UIAlertAction actionWithTitle:@"清空文字图案"
-                    style:UIAlertActionStyleDestructive handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"清空文字图案"
+                    style:UIAlertActionStyleDestructive handler:^(ACCompactAction *t) {
                         [a.imageBase64 removeAllObjects];
                         [[ACConfig shared] saveCurrentIfNeeded];
                         [weak editActionFull:a index:idx];
                     }]];
-                [ac addAction:[UIAlertAction actionWithTitle:@"屏幕框选识别区域"
-                    style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"屏幕框选识别区域"
+                    style:UIAlertActionStyleDefault handler:^(ACCompactAction *t) {
                         commitFields();
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak pickRect:^(CGRect r) {
@@ -2169,15 +2320,15 @@ static NSArray *ACColorsFromString(NSString *s) {
                             }];
                         }];
                     }]];
-                [ac addAction:[UIAlertAction actionWithTitle:@"清空识别区域"
-                    style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"清空识别区域"
+                    style:UIAlertActionStyleDefault handler:^(ACCompactAction *t) {
                         commitFields();
                         [a.regions removeAllObjects];
                         [[ACConfig shared] saveCurrentIfNeeded];
                         [weak editActionFull:a index:idx];
                     }]];
-                [ac addAction:[UIAlertAction actionWithTitle:@"识字测试"
-                    style:UIAlertActionStyleDefault handler:^(UIAlertAction *t) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"识字测试"
+                    style:UIAlertActionStyleDefault handler:^(ACCompactAction *t) {
                         // 先把弹窗里正在编辑的值应用回动作，测试用的就是刚填的关键词
                         NSMutableArray<NSString *> *vals = [NSMutableArray array];
                         for (UITextField *tf in ac.textFields) [vals addObject:tf.text ?: @""];
@@ -2191,8 +2342,8 @@ static NSArray *ACColorsFromString(NSString *s) {
                                 a.type == ACActionTypeFindImage ||
                                 a.type == ACActionTypeFindColor);
             if (isRecAction) {
-                [ac addAction:[UIAlertAction actionWithTitle:@"识别成功后动作" style:UIAlertActionStyleDefault
-                    handler:^(UIAlertAction *t2) {
+                [ac addAction:[ACCompactAction actionWithTitle:@"识别成功后动作" style:UIAlertActionStyleDefault
+                    handler:^(ACCompactAction *t2) {
                         commitFields();   // 先把框里改过的值写回，别白填
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak openSuccessActionsFor:a];
@@ -2201,9 +2352,9 @@ static NSArray *ACColorsFromString(NSString *s) {
             }
             // —— 查看模板图：直观看到这张识别图到底是什么，便于和屏幕对照 ——
             if (a.type == ACActionTypeFindImage) {
-                [ac addAction:[UIAlertAction actionWithTitle:@"查看识别图片"
+                [ac addAction:[ACCompactAction actionWithTitle:@"查看识别图片"
                     style:UIAlertActionStyleDefault
-                    handler:^(UIAlertAction *t) {
+                    handler:^(ACCompactAction *t) {
                         commitFields();
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak previewTemplatesFor:a index:idx];
@@ -2211,8 +2362,8 @@ static NSArray *ACColorsFromString(NSString *s) {
                     }]];
             }
             // —— 排序 / 复制 / 删除 ——
-            [ac addAction:[UIAlertAction actionWithTitle:@"复制此动作" style:UIAlertActionStyleDefault
-                handler:^(UIAlertAction *t) {
+            [ac addAction:[ACCompactAction actionWithTitle:@"复制此动作" style:UIAlertActionStyleDefault
+                handler:^(ACCompactAction *t) {
                     ACAction *copy = [ACAction actionWithDictionary:[a toDictionary]];
                     if (copy) {
                         [[self currentActions] insertObject:copy atIndex:idx + 1];
@@ -2220,12 +2371,12 @@ static NSArray *ACColorsFromString(NSString *s) {
                         [weak reload];
                     }
                 }]];
-            [ac addAction:[UIAlertAction actionWithTitle:@"上移" style:UIAlertActionStyleDefault
-                handler:^(UIAlertAction *t) { [weak moveUp:idx]; }]];
-            [ac addAction:[UIAlertAction actionWithTitle:@"下移" style:UIAlertActionStyleDefault
-                handler:^(UIAlertAction *t) { [weak moveDown:idx]; }]];
-            [ac addAction:[UIAlertAction actionWithTitle:@"删除此动作" style:UIAlertActionStyleDestructive
-                handler:^(UIAlertAction *t) { [weak deleteAt:idx]; }]];
+            [ac addAction:[ACCompactAction actionWithTitle:@"上移" style:UIAlertActionStyleDefault
+                handler:^(ACCompactAction *t) { [weak moveUp:idx]; }]];
+            [ac addAction:[ACCompactAction actionWithTitle:@"下移" style:UIAlertActionStyleDefault
+                handler:^(ACCompactAction *t) { [weak moveDown:idx]; }]];
+            [ac addAction:[ACCompactAction actionWithTitle:@"删除此动作" style:UIAlertActionStyleDestructive
+                handler:^(ACCompactAction *t) { [weak deleteAt:idx]; }]];
         }];
 }
 
@@ -2307,7 +2458,7 @@ static NSArray *ACColorsFromString(NSString *s) {
 #pragma mark - 识图 / 识色测试（手机上直接看结果，不用电脑）
 
 - (void)testRecognitionForAction:(ACAction *)a index:(NSInteger)idx
-                           alert:(UIAlertController *)ac specCount:(NSInteger)spec {
+                           alert:(id)ac specCount:(NSInteger)spec {
     (void)spec;
     __weak typeof(self) weak = self;
     UIWindow *host = _host;
@@ -2423,7 +2574,7 @@ static NSArray *ACColorsFromString(NSString *s) {
 
 // 关掉弹窗、隐藏插件窗口再截图，保证识别的是宿主 App 的真实画面
 - (void)testOCRForAction:(ACAction *)a index:(NSInteger)idx
-                   alert:(UIAlertController *)ac specCount:(NSInteger)spec {
+                   alert:(id)ac specCount:(NSInteger)spec {
     (void)spec;
     __weak typeof(self) weak = self;
     UIWindow *host = _host;
