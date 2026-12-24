@@ -186,7 +186,7 @@
     _monitorActive = YES;
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        BOOL inFlight = NO;    // 上一次 OCR 未回时不重复入队，避免串行队列积压
+        __block volatile BOOL inFlight = NO;   // 上一次 OCR 未回时不重复入队，避免串行队列积压
         while (self.running && !self->_stopRequested &&
                self->_monitorGen == gen) {
             // 可中断的等待，停止时不用等满一个间隔
