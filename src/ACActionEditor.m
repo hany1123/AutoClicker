@@ -488,7 +488,7 @@ static UIView *ACAccessoryView(void) {
     [ac addAction:[UIAlertAction actionWithTitle:@"删除" style:UIAlertActionStyleDestructive
         handler:^(UIAlertAction *x) { [weak deleteActionNow:idx]; }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+    [_host.rootViewController presentViewController:ac animated:YES completion:^{ ACApplyAlertTint(ac); }];
 }
 
 - (void)deleteActionNow:(NSInteger)idx {
@@ -725,6 +725,7 @@ static UIView *ACAccessoryView(void) {
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weak = self;
     [_host.rootViewController presentViewController:ac animated:YES completion:^{
+        ACApplyAlertTint(ac);
         [weak applyEditorBoxes:ac];
     }];
 }
@@ -1269,7 +1270,7 @@ static UIView *ACAccessoryView(void) {
     }
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     ac.popoverPresentationController.sourceView = _panel;
-    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+    [_host.rootViewController presentViewController:ac animated:YES completion:^{ ACApplyAlertTint(ac); }];
 }
 
 #pragma mark - 完整动作编辑器（v2：九种动作 / 频率 / 选点 / 识图识色 / 复制）
@@ -1836,7 +1837,7 @@ static NSArray *ACColorsFromString(NSString *s) {
     [r addAction:[UIAlertAction actionWithTitle:@"返回编辑" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *x) { [weak editActionFull:a index:idx]; }]];
     [r addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
-    [_host.rootViewController presentViewController:r animated:YES completion:nil];
+    [_host.rootViewController presentViewController:r animated:YES completion:^{ ACApplyAlertTint(r); }];
 }
 
 #pragma mark - 识字测试（把当前屏幕 OCR 到的原文列出来）
@@ -1995,13 +1996,13 @@ static NSArray *ACColorsFromString(NSString *s) {
                         }];
                     }]];
                 [d addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
-                [hostVC presentViewController:d animated:YES completion:nil];
+                [hostVC presentViewController:d animated:YES completion:^{ ACApplyAlertTint(d); }];
             }];
         }]];
     [r addAction:[UIAlertAction actionWithTitle:@"返回编辑" style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *x) { [weak editActionFull:a index:idx]; }]];
     [r addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
-    [hostVC presentViewController:r animated:YES completion:nil];
+    [hostVC presentViewController:r animated:YES completion:^{ ACApplyAlertTint(r); }];
 }
 
 #pragma mark - 录制流程

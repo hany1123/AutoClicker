@@ -313,7 +313,7 @@
             [weak reload];
         }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+    [_host.rootViewController presentViewController:ac animated:YES completion:^{ ACApplyAlertTint(ac); }];
 }
 
 #pragma mark - 输入弹窗
@@ -333,7 +333,7 @@
     [ac addAction:[UIAlertAction actionWithTitle:ok style:UIAlertActionStyleDefault
         handler:^(UIAlertAction *a) { if (onOK) onOK(ac.textFields.firstObject.text ?: @""); }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+    [_host.rootViewController presentViewController:ac animated:YES completion:^{ ACApplyAlertTint(ac); }];
     return ac;
 }
 
@@ -536,7 +536,7 @@ didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     ac.popoverPresentationController.sourceView = cell ?: _panel;
     ac.popoverPresentationController.sourceRect = cell ? cell.bounds : _panel.bounds;
-    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+    [_host.rootViewController presentViewController:ac animated:YES completion:^{ ACApplyAlertTint(ac); }];
 }
 
 @end

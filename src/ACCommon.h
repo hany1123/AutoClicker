@@ -202,6 +202,15 @@ static inline CGRect  ACRectFrom(id obj) {
 #define ACHair      [UIColor colorWithWhite:0.88 alpha:1.0]
 #define ACRadius    12.0
 
+// 系统弹窗（UIAlertController）在宿主深色背景下会继承编辑窗的琥珀 tint，
+// 深灰底配暗金字看不清。展示完成后调用：深色背景 → 白色文字；浅色背景 → 深琥珀。
+// UIAlertActionStyleDestructive（删除/清空）由系统固定渲染为红色，不受 tintColor 影响。
+static inline void ACApplyAlertTint(UIAlertController *ac) {
+    if (!ac) return;
+    ac.view.tintColor = (ac.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark)
+        ? [UIColor whiteColor] : ACThemeText;
+}
+
 // 标题栏 / 主按钮：从左到右的主题金渐变
 static inline void ACApplyBlueGradient(UIView *v) {
     UIColor *c1 = ACBlue, *c2 = ACBlueDeep;

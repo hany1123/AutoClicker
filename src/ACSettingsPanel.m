@@ -279,7 +279,7 @@ static char kACFieldKey;
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     ac.popoverPresentationController.sourceView = _mask ?: _panel;
     ac.popoverPresentationController.sourceRect = (_mask ?: _panel).bounds;
-    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+    [_host.rootViewController presentViewController:ac animated:YES completion:^{ ACApplyAlertTint(ac); }];
 }
 
 - (void)buildContent {
@@ -462,7 +462,7 @@ static char kACFieldKey;
             }]];
         [ac addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
         UIWindow *w = _host ?: [UIApplication sharedApplication].keyWindow;
-        [w.rootViewController presentViewController:ac animated:YES completion:nil];
+        [w.rootViewController presentViewController:ac animated:YES completion:^{ ACApplyAlertTint(ac); }];
     }];
 
     [self section:@"⑤  辅助功能"];
@@ -546,7 +546,7 @@ static char kACFieldKey;
         handler:^(UIAlertAction *a) { [c.actions removeAllObjects]; [c saveCurrentIfNeeded]; }]];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     ac.popoverPresentationController.sourceView = _panel;
-    [_host.rootViewController presentViewController:ac animated:YES completion:nil];
+    [_host.rootViewController presentViewController:ac animated:YES completion:^{ ACApplyAlertTint(ac); }];
 }
 
 @end
