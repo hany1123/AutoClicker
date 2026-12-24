@@ -1595,7 +1595,9 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
         [_colorNudgeTimer invalidate];
         __weak typeof(self) weak = self;
         _colorNudgeTimer = [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *t) {
-            [weak colorMenuNudgeOnce:weak->_colorNudgeDir];
+            __strong typeof(weak) strongSelf = weak;
+            if (!strongSelf) { [t invalidate]; return; }
+            [strongSelf colorMenuNudgeOnce:strongSelf->_colorNudgeDir];
         }];
     } else if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
         [_colorNudgeTimer invalidate];
