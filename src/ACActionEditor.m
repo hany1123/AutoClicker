@@ -91,6 +91,27 @@ static NSString *ACShortLabel(NSString *label) {
     NSString    *_listTitle;
     UIButton    *_backBtn;
     void (^_previewOnClose)(void);
+    // 屏幕取色「坐标菜单」（对齐原版：坐标 + #HEX + 像素放大镜网格 + 取消/确定）
+    UIWindow    *_colorPickWindow;
+    UIView      *_colorMenuCard;
+    UIView      *_colorCrosshair;
+    UILabel     *_colorMenuXY;
+    UILabel     *_colorMenuHex;
+    UIView      *_colorMenuSwatch;
+    UIImageView *_colorMenuGrid;
+    UIView      *_colorMenuCursor;
+    CGPoint      _colorMenuPoint;
+    UIImage     *_colorMenuShot;
+    ACAction    *_colorMenuAction;
+    NSInteger    _colorMenuIndex;
+    BOOL         _colorMenuFromEditor;
+    NSTimer     *_colorNudgeTimer;
+    NSInteger    _colorNudgeDir;
+    // 识色动作编辑面板（颜色列表：色块 + #HEX + 归一化坐标 + 删除 + 继续添加）
+    UIWindow    *_colorEditorWindow;
+    UIView      *_colorEditorCard;
+    ACAction    *_colorEditorAction;
+    NSInteger    _colorEditorIndex;
 }
 - (void)applyEditorBoxes:(UIAlertController *)ac;
 - (NSMutableArray<ACAction *> *)currentActions;
@@ -120,6 +141,12 @@ static NSString *ACShortLabel(NSString *label) {
 - (void)rectBoxPanned:(UIPanGestureRecognizer *)g;
 - (void)rectBoxPinched:(UIPinchGestureRecognizer *)g;
 - (void)captureColorAt:(CGPoint)p forAction:(ACAction *)a index:(NSInteger)idx;
+- (void)startColorPickForAction:(ACAction *)a index:(NSInteger)idx;
+- (void)showColorMenuAtPoint:(CGPoint)p action:(ACAction *)a
+                       index:(NSInteger)idx fromEditor:(BOOL)fromEditor;
+- (void)showColorEditorForAction:(ACAction *)a index:(NSInteger)idx;
+- (void)refreshColorEditorCard;
+- (void)refreshColorMenu;
 - (void)captureTemplateInRect:(CGRect)r forAction:(ACAction *)a index:(NSInteger)idx;
 - (void)reopenEditorForAction:(ACAction *)a index:(NSInteger)idx host:(UIWindow *)host;
 - (void)testRecognitionForAction:(ACAction *)a index:(NSInteger)idx
@@ -1170,22 +1197,569 @@ static UIView *ACAccessoryView(void) {
     });
 }
 
-// 屏幕取色：点一下就把该点坐标 + 真实 RGB 一起写进识色动作
+// 屏幕取色（v15 对齐原版）：直接进入「拖动十字准星 + 坐标菜单」，
+// 准星拖到目标区域，菜单实时显示 X/Y、#HEX 与像素放大镜网格，再取消/确定。
 - (void)captureColorAt:(CGPoint)p forAction:(ACAction *)a index:(NSInteger)idx {
+    [self showColorMenuAtPoint:p action:a index:idx fromEditor:NO];
+}
+
+- (void)startColorPickForAction:(ACAction *)a index:(NSInteger)idx {
+    CGRect b = [UIScreen mainScreen].bounds;
+    CGPoint initial = CGPointMake(b.size.width * 0.30, b.size.height * 0.42);
+    [self showColorMenuAtPoint:initial action:a index:idx fromEditor:YES];
+}
+
+- (void)showColorMenuAtPoint:(CGPoint)p action:(ACAction *)a
+                       index:(NSInteger)idx fromEditor:(BOOL)fromEditor {
+    [self cleanupColorMenu];
+    _colorMenuAction = a;
+    _colorMenuIndex = idx;
+    _colorMenuPoint = p;
+    _colorMenuFromEditor = fromEditor;
     UIWindow *host = _host;
     host.hidden = YES;
+    __weak typeof(self) weak = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         ACRecognition *r = [ACRecognition shared];
-        UIImage *shot = [r screenshot];
-        uint32_t rgb = shot ? [r rgbAtPoint:p image:shot] : 0;
-        [a.colorPoints addObject:[NSValue valueWithCGPoint:p]];
-        [a.colorValues addObject:@(rgb)];
-        [[ACConfig shared] saveCurrentIfNeeded];
-        [[ACFloatingPanel shared] flashToast:
-            [NSString stringWithFormat:@"已取色 #%06lX @(%.0f, %.0f)", (long)rgb, p.x, p.y]];
-        [self reopenEditorForAction:a index:idx host:host];
+        _colorMenuShot = [r screenshot];
+        [weak buildColorMenu];
     });
+}
+
+// 蓝色圆圈十字准星，外框红框表示当前选中（对齐原版截图，代码绘制不依赖图片资源）
+static UIImage *ACCrosshairImage(void) {
+    static UIImage *img = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        CGSize s = CGSizeMake(34, 34);
+        UIGraphicsBeginImageContextWithOptions(s, NO, 0);
+        CGContextRef c = UIGraphicsGetCurrentContext();
+        [[UIColor colorWithRed:0.18 green:0.72 blue:0.95 alpha:1] setStroke];
+        CGContextSetLineWidth(c, 2.4);
+        CGContextStrokeEllipseInRect(c, CGRectMake(3, 3, 28, 28));
+        CGContextMoveToPoint(c, 17, 7);  CGContextAddLineToPoint(c, 17, 27);
+        CGContextMoveToPoint(c, 7, 17);  CGContextAddLineToPoint(c, 27, 17);
+        CGContextStrokePath(c);
+        img = UIGraphicsGetImageFromCurrentImageContext();
+        UIGraphicsEndImageContext();
+    });
+    return img;
+}
+
+static const CGFloat kACColorCell = 18.0;   // 放大镜每物理像素 18pt
+static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
+
+- (UIColor *)acColorFromRGB:(uint32_t)rgb {
+    return [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0
+                           green:((rgb >> 8) & 0xFF) / 255.0
+                            blue:(rgb & 0xFF) / 255.0 alpha:1.0];
+}
+
+- (void)buildColorMenu {
+    CGRect b = [UIScreen mainScreen].bounds;
+    CGFloat cw = 250, ch = 386;
+    UIWindow *w = [[UIWindow alloc] initWithFrame:b];
+    w.windowLevel = UIWindowLevelAlert + 60;
+    w.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.35];
+    w.rootViewController = [[UIViewController alloc] init];
+    w.hidden = NO;
+    w.accessibilityIdentifier = @"LBB5_AC_WINDOW";
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) { w.windowScene = (UIWindowScene *)scene; break; }
+        }
+    }
+    // 坐标菜单靠右上，给左侧屏幕留出拖动准星的空间（对齐原版布局）
+    CGFloat cardX = MAX(8, b.size.width - cw - 10);
+    CGFloat cardY = 60;
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(cardX, cardY, cw, ch)];
+    card.backgroundColor = [UIColor colorWithWhite:0.22 alpha:0.97];
+    card.layer.cornerRadius = 14;
+    card.clipsToBounds = YES;
+    [w addSubview:card];
+
+    // 可拖动十字准星：50×50 红框 + 蓝圈十字，拖到要取色的区域
+    UIView *cross = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 50, 50)];
+    cross.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.12];
+    cross.layer.borderColor = [UIColor colorWithRed:0.98 green:0.30 blue:0.22 alpha:1].CGColor;
+    cross.layer.borderWidth = 3;
+    cross.layer.cornerRadius = 3;
+    UIImageView *crossIcon = [[UIImageView alloc] initWithImage:ACCrosshairImage()];
+    crossIcon.frame = CGRectMake(8, 8, 34, 34);
+    [cross addSubview:crossIcon];
+    UIPanGestureRecognizer *crossPan = [[UIPanGestureRecognizer alloc]
+        initWithTarget:self action:@selector(colorCrosshairPanned:)];
+    [cross addGestureRecognizer:crossPan];
+    [w addSubview:cross];
+    _colorCrosshair = cross;
+
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(14, 10, cw - 28, 24)];
+    title.text = @"坐标菜单";
+    title.textColor = [UIColor whiteColor];
+    title.font = [UIFont boldSystemFontOfSize:15];
+    [card addSubview:title];
+
+    _colorMenuXY = [[UILabel alloc] initWithFrame:CGRectMake(14, 40, cw - 28, 28)];
+    _colorMenuXY.font = [UIFont systemFontOfSize:13];
+    _colorMenuXY.textColor = [UIColor whiteColor];
+    _colorMenuXY.backgroundColor = [UIColor colorWithWhite:0.30 alpha:1];
+    _colorMenuXY.layer.cornerRadius = 7;
+    _colorMenuXY.textAlignment = NSTextAlignmentCenter;
+    [card addSubview:_colorMenuXY];
+
+    _colorMenuSwatch = [[UIView alloc] initWithFrame:CGRectMake(14, 76, 34, 26)];
+    _colorMenuSwatch.layer.cornerRadius = 6;
+    _colorMenuSwatch.layer.borderWidth = 0.6;
+    _colorMenuSwatch.layer.borderColor = [UIColor colorWithWhite:0.75 alpha:1].CGColor;
+    [card addSubview:_colorMenuSwatch];
+
+    _colorMenuHex = [[UILabel alloc] initWithFrame:CGRectMake(56, 76, cw - 70, 26)];
+    _colorMenuHex.font = [UIFont systemFontOfSize:13];
+    _colorMenuHex.textColor = [UIColor whiteColor];
+    _colorMenuHex.backgroundColor = [UIColor colorWithWhite:0.30 alpha:1];
+    _colorMenuHex.layer.cornerRadius = 7;
+    _colorMenuHex.textAlignment = NSTextAlignmentCenter;
+    [card addSubview:_colorMenuHex];
+
+    CGFloat gs = kACColorCell * (kACColorHalf * 2 + 1);
+    CGFloat gx = (cw - gs) / 2;
+    _colorMenuGrid = [[UIImageView alloc] initWithFrame:CGRectMake(gx, 112, gs, gs)];
+    _colorMenuGrid.backgroundColor = [UIColor colorWithWhite:0.85 alpha:1];
+    _colorMenuGrid.layer.borderWidth = 1;
+    _colorMenuGrid.layer.borderColor = [UIColor colorWithWhite:0.6 alpha:1].CGColor;
+    _colorMenuGrid.clipsToBounds = YES;
+    _colorMenuGrid.userInteractionEnabled = YES;
+    [card addSubview:_colorMenuGrid];
+
+    _colorMenuCursor = [[UIView alloc] initWithFrame:
+        CGRectMake(kACColorCell * kACColorHalf, kACColorCell * kACColorHalf, kACColorCell, kACColorCell)];
+    _colorMenuCursor.layer.borderWidth = 2;
+    _colorMenuCursor.layer.borderColor = [UIColor whiteColor].CGColor;
+    _colorMenuCursor.userInteractionEnabled = NO;
+    [_colorMenuGrid addSubview:_colorMenuCursor];
+
+    UIPanGestureRecognizer *gp = [[UIPanGestureRecognizer alloc]
+        initWithTarget:self action:@selector(colorMenuGridPanned:)];
+    [_colorMenuGrid addGestureRecognizer:gp];
+
+    // 逐像素四向微调：单击 1 物理像素，长按 0.12s 连续微调
+    NSArray<NSString *> *arrows = @[@"↑", @"↓", @"←", @"→"];
+    for (NSInteger i = 0; i < 4; i++) {
+        UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+        btn.frame = CGRectMake(20 + i * 54, 112 + gs + 8, 44, 26);
+        [btn setTitle:arrows[i] forState:UIControlStateNormal];
+        [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        btn.backgroundColor = [UIColor colorWithWhite:0.32 alpha:1];
+        btn.layer.cornerRadius = 6;
+        btn.tag = 301 + i;
+        UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc]
+            initWithTarget:self action:@selector(colorNudgePressed:)];
+        hold.minimumPressDuration = 0.0;
+        [btn addGestureRecognizer:hold];
+        [card addSubview:btn];
+    }
+
+    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
+    cancel.frame = CGRectMake(14, ch - 52, (cw - 36) / 2, 38);
+    [cancel setTitle:@"取消" forState:UIControlStateNormal];
+    [cancel setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    cancel.backgroundColor = [UIColor colorWithWhite:0.32 alpha:1];
+    cancel.layer.cornerRadius = 8;
+    [cancel addTarget:self action:@selector(colorMenuCancel) forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:cancel];
+
+    UIButton *ok = [UIButton buttonWithType:UIButtonTypeSystem];
+    ok.frame = CGRectMake(22 + (cw - 36) / 2, ch - 52, (cw - 36) / 2, 38);
+    [ok setTitle:@"确定" forState:UIControlStateNormal];
+    [ok setTitleColor:[UIColor colorWithRed:0.20 green:0.14 blue:0.02 alpha:1] forState:UIControlStateNormal];
+    ok.backgroundColor = ACBlue;
+    ok.layer.cornerRadius = 8;
+    [ok addTarget:self action:@selector(colorMenuConfirm) forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:ok];
+
+    _colorPickWindow = w;
+    _colorMenuCard = card;
+    [self refreshColorMenu];
+}
+
+- (void)refreshColorMenu {
+    if (!_colorMenuCard || !_colorMenuShot) return;
+    if (_colorCrosshair) _colorCrosshair.center = _colorMenuPoint;
+    ACRecognition *r = [ACRecognition shared];
+    uint32_t rgb = [r rgbAtPoint:_colorMenuPoint image:_colorMenuShot];
+    _colorMenuXY.text = [NSString stringWithFormat:@"X: %.0f  Y: %.0f",
+                         _colorMenuPoint.x, _colorMenuPoint.y];
+    _colorMenuHex.text = [NSString stringWithFormat:@"#%06lX", (long)rgb];
+    _colorMenuSwatch.backgroundColor = [self acColorFromRGB:rgb];
+
+    CGImageRef cg = _colorMenuShot.CGImage;
+    if (!cg) return;
+    CGFloat scale = _colorMenuShot.scale > 0 ? _colorMenuShot.scale : 1.0;
+    CGFloat cx = round(_colorMenuPoint.x * scale);
+    CGFloat cy = round(_colorMenuPoint.y * scale);
+    CGFloat side = kACColorCell * (kACColorHalf * 2 + 1);
+    UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), YES, [UIScreen mainScreen].scale);
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
+    CGRect draw = CGRectMake((kACColorHalf - cx) * kACColorCell,
+                             (kACColorHalf - cy) * kACColorCell,
+                             CGImageGetWidth(cg) * kACColorCell,
+                             CGImageGetHeight(cg) * kACColorCell);
+    CGContextDrawImage(ctx, draw, cg);
+    UIImage *zoom = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+    _colorMenuGrid.image = zoom;
+}
+
+- (void)colorCrosshairPanned:(UIPanGestureRecognizer *)g {
+    CGPoint t = [g translationInView:_colorPickWindow];
+    CGPoint p = _colorMenuPoint;
+    p.x += t.x; p.y += t.y;
+    CGRect b = [UIScreen mainScreen].bounds;
+    _colorMenuPoint = CGPointMake(MIN(MAX(p.x, 0), b.size.width),
+                                  MIN(MAX(p.y, 0), b.size.height));
+    [g setTranslation:CGPointZero inView:_colorPickWindow];
+    [self refreshColorMenu];
+}
+
+- (void)colorMenuGridPanned:(UIPanGestureRecognizer *)g {
+    CGPoint loc = [g locationInView:_colorMenuGrid];
+    NSInteger col = MAX(0, MIN(kACColorHalf * 2, (NSInteger)floor(loc.x / kACColorCell)));
+    NSInteger row = MAX(0, MIN(kACColorHalf * 2, (NSInteger)floor(loc.y / kACColorCell)));
+    CGFloat scale = _colorMenuShot.scale > 0 ? _colorMenuShot.scale : 1.0;
+    CGFloat cx = round(_colorMenuPoint.x * scale) + (col - kACColorHalf);
+    CGFloat cy = round(_colorMenuPoint.y * scale) + (row - kACColorHalf);
+    CGRect b = [UIScreen mainScreen].bounds;
+    _colorMenuPoint = CGPointMake(MIN(MAX(cx / scale, 0), b.size.width),
+                                  MIN(MAX(cy / scale, 0), b.size.height));
+    [self refreshColorMenu];
+}
+
+- (void)colorNudgePressed:(UILongPressGestureRecognizer *)g {
+    NSInteger dir = g.view.tag - 301;   // 0上 1下 2左 3右
+    if (g.state == UIGestureRecognizerStateBegan) {
+        _colorNudgeDir = dir;
+        [self colorMenuNudgeOnce:dir];
+        [_colorNudgeTimer invalidate];
+        __weak typeof(self) weak = self;
+        _colorNudgeTimer = [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *t) {
+            [weak colorMenuNudgeOnce:weak->_colorNudgeDir];
+        }];
+    } else if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
+        [_colorNudgeTimer invalidate];
+        _colorNudgeTimer = nil;
+    }
+}
+
+- (void)colorMenuNudgeOnce:(NSInteger)dir {
+    CGFloat scale = _colorMenuShot.scale > 0 ? _colorMenuShot.scale : 1.0;
+    CGPoint p = _colorMenuPoint;
+    switch (dir) {
+        case 0: p.y -= 1.0 / scale; break;
+        case 1: p.y += 1.0 / scale; break;
+        case 2: p.x -= 1.0 / scale; break;
+        case 3: p.x += 1.0 / scale; break;
+    }
+    CGRect b = [UIScreen mainScreen].bounds;
+    _colorMenuPoint = CGPointMake(MIN(MAX(p.x, 0), b.size.width),
+                                  MIN(MAX(p.y, 0), b.size.height));
+    [self refreshColorMenu];
+}
+
+- (void)cleanupColorMenu {
+    [_colorNudgeTimer invalidate];
+    _colorNudgeTimer = nil;
+    _colorPickWindow.hidden = YES;
+    _colorPickWindow = nil;
+    _colorMenuCard = nil;
+    _colorMenuGrid = nil;
+    _colorCrosshair = nil;
+    _colorMenuShot = nil;
+    _colorMenuAction = nil;
+}
+
+- (void)colorMenuCancel {
+    BOOL fromEditor = _colorMenuFromEditor;
+    ACAction *a = _colorMenuAction;
+    NSInteger idx = _colorMenuIndex;
+    [self cleanupColorMenu];
+    _host.hidden = NO;
+    if (fromEditor) [self showColorEditorForAction:a index:idx];
+    else [self editActionFull:a index:idx];
+}
+
+- (void)colorMenuConfirm {
+    ACAction *a = _colorMenuAction;
+    NSInteger idx = _colorMenuIndex;
+    BOOL fromEditor = _colorMenuFromEditor;
+    uint32_t rgb = _colorMenuShot ? [[ACRecognition shared] rgbAtPoint:_colorMenuPoint image:_colorMenuShot] : 0;
+    CGPoint p = _colorMenuPoint;
+    [a.colorPoints addObject:[NSValue valueWithCGPoint:p]];
+    [a.colorValues addObject:@(rgb)];
+    [[ACConfig shared] saveCurrentIfNeeded];
+    [self cleanupColorMenu];
+    _host.hidden = NO;
+    [[ACFloatingPanel shared] flashToast:
+        [NSString stringWithFormat:@"已取色 #%06lX @(%.0f, %.0f)", (long)rgb, p.x, p.y]];
+    if (fromEditor) [self showColorEditorForAction:a index:idx];
+    else [self editActionFull:a index:idx];
+}
+
+#pragma mark - 识色动作编辑面板（对齐原版颜色列表 UI）
+
+- (void)closeColorEditorWindow {
+    _colorEditorWindow.hidden = YES;
+    _colorEditorWindow = nil;
+    _colorEditorCard = nil;
+}
+
+- (void)showColorEditorForAction:(ACAction *)a index:(NSInteger)idx {
+    [self closeColorEditorWindow];
+    _colorEditorAction = a;
+    _colorEditorIndex = idx;
+    CGRect b = [UIScreen mainScreen].bounds;
+    CGFloat cw = MIN(300.0, b.size.width - 32);
+    CGFloat ch = MIN(520.0, b.size.height - 60);
+    UIWindow *w = [[UIWindow alloc] initWithFrame:b];
+    w.windowLevel = UIWindowLevelAlert + 55;
+    w.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.35];
+    w.rootViewController = [[UIViewController alloc] init];
+    w.hidden = NO;
+    w.accessibilityIdentifier = @"LBB5_AC_WINDOW";
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) { w.windowScene = (UIWindowScene *)scene; break; }
+        }
+    }
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake((b.size.width - cw) / 2,
+                                                            (b.size.height - ch) / 2, cw, ch)];
+    card.backgroundColor = [UIColor colorWithWhite:0.22 alpha:0.97];
+    card.layer.cornerRadius = 14;
+    card.clipsToBounds = YES;
+    [w addSubview:card];
+    _colorEditorWindow = w;
+    _colorEditorCard = card;
+
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, cw, ch - 54)];
+    [card addSubview:scroll];
+    scroll.tag = 700;
+
+    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
+    cancel.frame = CGRectMake(14, ch - 48, (cw - 36) / 2, 36);
+    [cancel setTitle:@"取消" forState:UIControlStateNormal];
+    [cancel setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    cancel.backgroundColor = [UIColor colorWithWhite:0.32 alpha:1];
+    cancel.layer.cornerRadius = 8;
+    [cancel addTarget:self action:@selector(colorEditorCancel) forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:cancel];
+
+    UIButton *ok = [UIButton buttonWithType:UIButtonTypeSystem];
+    ok.frame = CGRectMake(22 + (cw - 36) / 2, ch - 48, (cw - 36) / 2, 36);
+    [ok setTitle:@"确定" forState:UIControlStateNormal];
+    [ok setTitleColor:[UIColor colorWithRed:0.20 green:0.14 blue:0.02 alpha:1] forState:UIControlStateNormal];
+    ok.backgroundColor = ACBlue;
+    ok.layer.cornerRadius = 8;
+    [ok addTarget:self action:@selector(colorEditorConfirm) forControlEvents:UIControlEventTouchUpInside];
+    [card addSubview:ok];
+
+    [self refreshColorEditorCard];
+}
+
+- (void)refreshColorEditorCard {
+    if (!_colorEditorCard || !_colorEditorAction) return;
+    ACAction *a = _colorEditorAction;
+    UIScrollView *scroll = (UIScrollView *)[_colorEditorCard viewWithTag:700];
+    if (!scroll) return;
+    [scroll.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
+    CGFloat cw = _colorEditorCard.frame.size.width;
+    CGFloat y = 10;
+
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(14, y, cw - 56, 24)];
+    title.text = @"识色动作编辑";
+    title.textColor = [UIColor whiteColor];
+    title.font = [UIFont boldSystemFontOfSize:15];
+    [scroll addSubview:title];
+    UIButton *x = [UIButton buttonWithType:UIButtonTypeSystem];
+    x.frame = CGRectMake(cw - 40, y, 28, 28);
+    [x setTitle:@"✕" forState:UIControlStateNormal];
+    [x setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    x.backgroundColor = [UIColor colorWithWhite:0.34 alpha:1];
+    x.layer.cornerRadius = 14;
+    [x addTarget:self action:@selector(colorEditorCancel) forControlEvents:UIControlEventTouchUpInside];
+    [scroll addSubview:x];
+    y += 34;
+
+    // 「不点击 / 点击」切换（对应 clickTargetOnSuccess）
+    NSArray<NSString *> *titles = @[@"不点击", @"点击"];
+    for (NSInteger i = 0; i < 2; i++) {
+        BOOL active = (i == 1) == a.clickTargetOnSuccess;
+        UIButton *seg = [UIButton buttonWithType:UIButtonTypeSystem];
+        seg.frame = CGRectMake(14 + i * (cw - 28) / 2, y, (cw - 28) / 2, 30);
+        [seg setTitle:titles[i] forState:UIControlStateNormal];
+        [seg setTitleColor:active ? [UIColor colorWithRed:0.20 green:0.14 blue:0.02 alpha:1]
+                                : [UIColor whiteColor] forState:UIControlStateNormal];
+        seg.backgroundColor = active ? [UIColor whiteColor] : [UIColor colorWithWhite:0.30 alpha:1];
+        seg.layer.cornerRadius = 7;
+        seg.tag = 401 + i;
+        [seg addTarget:self action:@selector(colorEditorClickToggle:) forControlEvents:UIControlEventTouchUpInside];
+        [scroll addSubview:seg];
+    }
+    y += 40;
+
+    UILabel *subLb = [[UILabel alloc] initWithFrame:CGRectMake(14, y, cw - 28, 18)];
+    subLb.text = @"识别成功后动作";
+    subLb.textColor = [UIColor colorWithWhite:0.78 alpha:1];
+    subLb.font = [UIFont systemFontOfSize:12];
+    [scroll addSubview:subLb];
+    y += 20;
+    UIButton *subBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    subBtn.frame = CGRectMake(14, y, cw - 28, 30);
+    [subBtn setTitle:[NSString stringWithFormat:@"已设置 %lu 个，点击编辑  >",
+                      (unsigned long)a.successActions.count] forState:UIControlStateNormal];
+    [subBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    subBtn.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    subBtn.titleEdgeInsets = UIEdgeInsetsMake(0, 10, 0, 0);
+    subBtn.backgroundColor = [UIColor colorWithWhite:0.30 alpha:1];
+    subBtn.layer.cornerRadius = 7;
+    [subBtn addTarget:self action:@selector(colorEditorOpenSuccess) forControlEvents:UIControlEventTouchUpInside];
+    [scroll addSubview:subBtn];
+    y += 40;
+
+    // 颜色列表：色块 + 序号/#HEX + 归一化坐标 + 红色删除
+    NSInteger n = MIN(a.colorPoints.count, a.colorValues.count);
+    CGRect b = [UIScreen mainScreen].bounds;
+    for (NSInteger i = 0; i < n; i++) {
+        CGPoint p = [a.colorPoints[i] CGPointValue];
+        uint32_t rgb = [a.colorValues[i] unsignedIntValue];
+        UIView *row = [[UIView alloc] initWithFrame:CGRectMake(14, y, cw - 28, 44)];
+        row.backgroundColor = [UIColor colorWithWhite:0.30 alpha:1];
+        row.layer.cornerRadius = 7;
+        [scroll addSubview:row];
+        UIView *sw = [[UIView alloc] initWithFrame:CGRectMake(8, 8, 28, 28)];
+        sw.backgroundColor = [self acColorFromRGB:rgb];
+        sw.layer.cornerRadius = 5;
+        sw.layer.borderWidth = 0.6;
+        sw.layer.borderColor = [UIColor colorWithWhite:0.8 alpha:1].CGColor;
+        [row addSubview:sw];
+        UILabel *info = [[UILabel alloc] initWithFrame:CGRectMake(44, 2, cw - 106, 40)];
+        info.numberOfLines = 2;
+        info.textColor = [UIColor whiteColor];
+        info.font = [UIFont systemFontOfSize:11];
+        info.text = [NSString stringWithFormat:@"%ld: #%06lX\n坐标: %.2f %.2f",
+                     (long)i + 1, (long)rgb,
+                     b.size.width > 0 ? p.x / b.size.width : 0,
+                     b.size.height > 0 ? p.y / b.size.height : 0];
+        [row addSubview:info];
+        UIButton *del = [UIButton buttonWithType:UIButtonTypeSystem];
+        del.frame = CGRectMake(cw - 72, 8, 26, 28);
+        [del setTitle:@"✕" forState:UIControlStateNormal];
+        [del setTitleColor:[UIColor colorWithRed:1.0 green:0.32 blue:0.30 alpha:1]
+                  forState:UIControlStateNormal];
+        del.tag = 500 + i;
+        [del addTarget:self action:@selector(colorEditorRemoveColor:) forControlEvents:UIControlEventTouchUpInside];
+        [row addSubview:del];
+        y += 50;
+    }
+    UIButton *add = [UIButton buttonWithType:UIButtonTypeSystem];
+    add.frame = CGRectMake(14, y, cw - 28, 34);
+    [add setTitle:[NSString stringWithFormat:@"已选 %ld 色，点击继续添加", (long)n]
+         forState:UIControlStateNormal];
+    [add setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    add.backgroundColor = [UIColor colorWithWhite:0.30 alpha:1];
+    add.layer.cornerRadius = 7;
+    [add addTarget:self action:@selector(colorEditorAddColor) forControlEvents:UIControlEventTouchUpInside];
+    [scroll addSubview:add];
+    y += 44;
+
+    // 基础参数（对齐原版：备注 / 执行次数 / 每次动作等待时间 / 相似度容差 / 超时）
+    NSArray<NSString *> *labels = @[@"备注", @"执行次数", @"每次动作等待时间(毫秒)",
+                                    @"相似度容差(0~1)", @"等待超时(毫秒，0=全局)"];
+    NSArray<NSString *> *values = @[a.note ?: @"",
+                                    [NSString stringWithFormat:@"%ld", (long)a.repeatCount],
+                                    [NSString stringWithFormat:@"%ld", (long)a.perActionWaitMs],
+                                    [NSString stringWithFormat:@"%.2f", a.similarity],
+                                    [NSString stringWithFormat:@"%ld", (long)a.timeoutMs]];
+    for (NSInteger i = 0; i < labels.count; i++) {
+        UILabel *lb = [[UILabel alloc] initWithFrame:CGRectMake(14, y, cw - 28, 16)];
+        lb.text = labels[i];
+        lb.textColor = [UIColor colorWithWhite:0.78 alpha:1];
+        lb.font = [UIFont systemFontOfSize:11];
+        [scroll addSubview:lb];
+        y += 18;
+        UITextField *tf = [[UITextField alloc] initWithFrame:CGRectMake(14, y, cw - 28, 30)];
+        tf.text = values[i];
+        tf.tag = 600 + i;
+        tf.textColor = [UIColor whiteColor];
+        tf.font = [UIFont systemFontOfSize:13];
+        tf.backgroundColor = [UIColor colorWithWhite:0.30 alpha:1];
+        tf.layer.cornerRadius = 7;
+        tf.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 8, 1)];
+        tf.leftViewMode = UITextFieldViewModeAlways;
+        [scroll addSubview:tf];
+        y += 38;
+    }
+    scroll.contentSize = CGSizeMake(cw, y + 8);
+}
+
+- (void)colorEditorClickToggle:(UIButton *)sender {
+    ACAction *a = _colorEditorAction;
+    a.clickTargetOnSuccess = (sender.tag == 402);
+    [[ACConfig shared] saveCurrentIfNeeded];
+    [self refreshColorEditorCard];
+}
+
+- (void)colorEditorOpenSuccess {
+    ACAction *a = _colorEditorAction;
+    [self closeColorEditorWindow];
+    _host.hidden = NO;
+    [self openSuccessActionsFor:a];
+}
+
+- (void)colorEditorAddColor {
+    ACAction *a = _colorEditorAction;
+    NSInteger idx = _colorEditorIndex;
+    [self closeColorEditorWindow];
+    // 直接拖十字准星取色（不再先点一下屏幕）
+    [self startColorPickForAction:a index:idx];
+}
+
+- (void)colorEditorRemoveColor:(UIButton *)sender {
+    ACAction *a = _colorEditorAction;
+    NSInteger i = sender.tag - 500;
+    if (i >= 0 && i < (NSInteger)a.colorPoints.count) [a.colorPoints removeObjectAtIndex:i];
+    if (i >= 0 && i < (NSInteger)a.colorValues.count) [a.colorValues removeObjectAtIndex:i];
+    [[ACConfig shared] saveCurrentIfNeeded];
+    [self refreshColorEditorCard];
+}
+
+- (NSString *)colorEditorField:(NSInteger)tag {
+    UITextField *tf = (UITextField *)[_colorEditorCard viewWithTag:tag];
+    return tf ? (tf.text ?: @"") : @"";
+}
+
+- (void)colorEditorConfirm {
+    ACAction *a = _colorEditorAction;
+    NSString *note = [self colorEditorField:600];
+    if (note.length) a.note = note;
+    NSString *rep = [self colorEditorField:601];
+    if (rep.length) a.repeatCount = MAX(1, [rep integerValue]);
+    NSString *wait = [self colorEditorField:602];
+    if (wait.length) a.perActionWaitMs = MAX(0, [wait integerValue]);
+    NSString *sim = [self colorEditorField:603];
+    if (sim.length) a.similarity = MIN(1.0, MAX(0.05, [sim doubleValue]));
+    NSString *to = [self colorEditorField:604];
+    if (to.length) a.timeoutMs = MAX(0, [to integerValue]);
+    [[ACConfig shared] saveCurrentIfNeeded];
+    [self closeColorEditorWindow];
+    _host.hidden = NO;
+    [self reload];
+}
+
+- (void)colorEditorCancel {
+    [self closeColorEditorWindow];
+    _host.hidden = NO;
+    [self reload];
 }
 
 // 屏幕框选 → 裁图 → base64 模板（不限制搜索区域，图案位置变了也能全屏找到）
@@ -1333,6 +1907,11 @@ static NSArray *ACColorsFromString(NSString *s) {
 }
 
 - (void)editActionFull:(ACAction *)a index:(NSInteger)idx {
+    // 【v15】识色动作走原版同款可视化颜色列表面板（色块/#HEX/归一化坐标/删除/继续添加）
+    if (a.type == ACActionTypeFindColor) {
+        [self showColorEditorForAction:a index:idx];
+        return;
+    }
     NSString *head = [NSString stringWithFormat:@"第 %ld 个 · %@", (long)idx + 1, ACActionTypeName(a.type)];
     __weak typeof(self) weak = self;
     NSMutableArray *fields = [NSMutableArray array];
@@ -1477,7 +2056,7 @@ static NSArray *ACColorsFromString(NSString *s) {
                     handler:^(UIAlertAction *t) {
                         commitFields();
                         [ac dismissViewControllerAnimated:YES completion:^{
-                            [weak pickPoint:^(CGPoint p) { [weak captureColorAt:p forAction:a index:idx]; }];
+                            [weak startColorPickForAction:a index:idx];
                         }];
                     }]];
                 [ac addAction:[UIAlertAction actionWithTitle:@"只加坐标" style:UIAlertActionStyleDefault
