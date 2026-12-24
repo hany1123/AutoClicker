@@ -56,6 +56,15 @@
                 regions:(NSArray<NSValue *> *)regions
              completion:(void (^)(NSArray<ACHit *> *hits))completion;
 
+// 执行器识别动作专用：带独立 ID，动作超时时只取消最近一次动作 OCR，
+// 不误伤自动停止监视器 / 识字测试发起的请求
+- (void)recognizeTextsForAction:(NSArray<NSString *> *)texts
+                        precise:(BOOL)precise
+                  minConfidence:(double)minConfidence
+                         regions:(NSArray<NSValue *> *)regions
+                      completion:(void (^)(NSArray<ACHit *> *hits))completion;
+- (void)cancelLatestActionOCR;
+
 // 识字测试/诊断：除命中结果外，还把屏幕上 OCR 到的每一行文字原样返回，
 // 方便直接看出「到底识别成了什么」，据此调整关键词。
 - (void)diagnoseTexts:(NSArray<NSString *> *)texts

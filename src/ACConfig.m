@@ -313,6 +313,14 @@ AC_STR_PROP(_defaultScriptName,     DefaultScriptName,     kACKeyDefaultScript)
     // 「动作失败后继续」已废弃：现在无论开关如何，单个动作失败都不会停掉脚本
     id sf = raw[@"动作失败后继续"] ?: raw[@"skipFailedAction"];
     if (sf) _skipFailedAction = [sf boolValue];
+    // 同步落盘 NSUserDefaults：关闭自动保存时，重启 App 后停止词/超时等仍与所载脚本一致
+    NSUserDefaults *ud = [self ud];
+    [ud setObject:_autoStopKeywords forKey:kACKeyAutoStopKeywords];
+    [ud setInteger:_autoStopCheckMs forKey:kACKeyAutoStopCheckMs];
+    [ud setInteger:_actionRetryCount forKey:kACKeyActionRetryCount];
+    [ud setInteger:_actionRetryIntervalMs forKey:kACKeyActionRetryMs];
+    [ud setInteger:_actionTimeoutMs forKey:kACKeyActionTimeout];
+    [ud setBool:_skipFailedAction forKey:kACKeyActionSkipOnFail];
 }
 
 // 把某个脚本加载成「当前配置」：动作列表 + 整体次数 + 每轮间隔 + 停止关键词

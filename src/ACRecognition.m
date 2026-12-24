@@ -8,6 +8,11 @@
 @implementation ACHit
 @end
 
+@interface ACRecognition () {
+    int64_t _lastActionOCRID;   // 最近一次执行器动作发起的 OCR ID（原子读写）
+}
+@end
+
 @implementation ACRecognition
 
 + (instancetype)shared {
@@ -221,6 +226,15 @@ static dispatch_queue_t ACOCRQueue(void) {
         q = dispatch_queue_create("cn.lbb5.ocr.serial", DISPATCH_QUEUE_SERIAL);
     });
     return q;
+}
+
+// 每次 OCR 分配独立 ID；动作超时只取消「最近一次动作 OCR」，
+// 自动停止监视器 / 识字测试的请求 ID 不同，不受取消影响。
+static int64_t gACOCRNextID = 0;
+static int64_t gACOCRCancelledID = 0;
+static int64_t ACOCRNextID(void) { return __sync_add_and_fetch(&gACOCRNextID, 1); }
+static BOOL ACOCRIsCancelled(int64_t ocrID) {
+    return ocrID == __atomic_load_n(&gACOCRCancelledID, __ATOMIC_RELAXED);
 }
 
 #pragma mark - 截图
@@ -477,6 +491,29 @@ static BOOL ACContainsChinese(NSString *s) {
     return NO;
 }
 
+// 真正按「命中关键词」计数，而不是「认到任意中文行」：
+// 旧逻辑认到无关中文就提前停，目标词恰好在后续档位/输入里时会被截断。
+static NSUInteger ACMatchedLineCount(NSArray<VNRecognizedTextObservation *> *obs,
+                                     NSArray<NSString *> *texts) {
+    if (!obs.count) return 0;
+    NSUInteger n = 0;
+    for (VNRecognizedTextObservation *o in obs) {
+        NSArray<VNRecognizedText *> *c = [o topCandidates:1];
+        if (!c.count) continue;
+        NSString *line = c[0].string;
+        if (!line.length) continue;
+        BOOL matched = texts.count == 0;
+        for (NSString *raw in texts) {
+            for (NSString *k in ACExpandKeyword([raw description])) {
+                if (ACKeywordMatchesLine(k, line)) { matched = YES; break; }
+            }
+            if (matched) break;
+        }
+        if (matched) n++;
+    }
+    return n;
+}
+
 // 中文关键词自动强制 Accurate 档：Fast 档在 iOS 上基本只认英文，
 // 会导致「免费听*天 / 解锁第*天 / 立即解锁」永远识别不到。
 - (VNRecognizeTextRequest *)ac_textRequestForKeywords:(NSArray<NSString *> *)texts
@@ -513,27 +550,37 @@ static BOOL ACContainsChinese(NSString *s) {
 static NSArray<NSString *> *ACCustomWordsFromKeywords(NSArray<NSString *> *texts) {
     NSMutableArray<NSString *> *out = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    void (^addWord)(NSString *) = ^(NSString *w) {
+        if (w.length >= 2 && ![seen containsObject:w]) { [seen addObject:w]; [out addObject:w]; }
+    };
     for (NSString *raw in texts) {
         NSString *s = [raw description] ?: @"";
-        NSUInteger i = 0, len = s.length;
-        while (i < len) {
-            unichar c = [s characterAtIndex:i];
-            if (c >= 0x3400 && c <= 0x9FFF) {          // CJK 统一汉字区
-                NSUInteger j = i;
-                NSMutableString *seg = [NSMutableString string];
-                while (j < len) {
-                    unichar d = [s characterAtIndex:j];
-                    if (d < 0x3400 || d > 0x9FFF) break;
-                    [seg appendFormat:@"%C", d];
-                    j++;
+        // 展开 {1-30} 后把「汉字+数字」整词也喂给 Vision（如「免费听25天」），
+        // 只拆纯汉字片段会丢掉天数信息，提示词增益受限。
+        for (NSString *expanded in ACExpandKeyword(s)) {
+            NSUInteger i = 0, len = expanded.length;
+            while (i < len) {
+                unichar c = [expanded characterAtIndex:i];
+                BOOL isCJK = (c >= 0x3400 && c <= 0x9FFF);
+                BOOL isDigit = (c >= '0' && c <= '9');
+                if (isCJK || isDigit) {
+                    NSUInteger j = i;
+                    NSMutableString *seg = [NSMutableString string];
+                    BOOL hasCJK = NO;
+                    while (j < len) {
+                        unichar d = [expanded characterAtIndex:j];
+                        BOOL dCJK = (d >= 0x3400 && d <= 0x9FFF);
+                        BOOL dDigit = (d >= '0' && d <= '9');
+                        if (!dCJK && !dDigit) break;
+                        if (dCJK) hasCJK = YES;
+                        [seg appendFormat:@"%C", d];
+                        j++;
+                    }
+                    if (hasCJK) addWord(seg);
+                    i = j;
+                } else {
+                    i++;
                 }
-                if (seg.length >= 2 && ![seen containsObject:seg]) {
-                    [seen addObject:seg];
-                    [out addObject:seg];
-                }
-                i = j;
-            } else {
-                i++;
             }
         }
     }
@@ -696,6 +743,7 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
                  precise:(BOOL)precise
            minConfidence:(double)minConfidence
                  regions:(NSArray<NSValue *> *)regions
+               actionOCR:(BOOL)actionOCR
               completion:(void (^)(NSArray<ACHit *> *hits,
                                    NSArray<NSString *> *lines,
                                    NSString *errorText))completion {
@@ -716,11 +764,20 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
     CGImageRef cropRaw = ACCropCGImage(rawCG, shot.size, regions, &cropPt);
     BOOL cropped = (cropRaw != NULL);
     if (!cropped) cropPt = fullPt;
+
+    BOOL needChinese = NO;
+    for (NSString *raw in texts) {
+        if (ACContainsChinese([raw description])) { needChinese = YES; break; }
+    }
     // v18 真机 A/B：同一台设备、同一个 dylib，米家 App 走「全屏输入」时
     // 精确+纯中文认出 16 行 / 中文 12 行；另一个 App 一旦框了 149×46pt 小区域，
     // 精确档全部 NN 失败、快速档只认出 1 行 ASCII 乱码。
     // 所以框选区只作为第一尝试，必须同时准备全屏输入做兜底，不能只剩一份输入。
-    CGImageRef inFull = ACPreparedCGImage(rawCG, NO);
+    // 中文场景直接用原始全分辨率（v7 已证 1600 上限会把小字缩糊 43%）；
+    // 英文/自动停止监视器仍用 1600 上限降开销。注意下面统一 CGImageRelease(inFull)，
+    // 因此原始 CGImage 必须 CFRetain 配对。
+    CGImageRef inFull = needChinese ? (CGImageRef)CFRetain(rawCG)
+                                    : ACPreparedCGImage(rawCG, NO);
     CGImageRef inCrop = cropped ? ACPreparedCGImage(cropRaw, YES) : NULL;
     if (cropRaw) CGImageRelease(cropRaw);
     if (!inFull) inFull = (CGImageRef)CFRetain(rawCG);
@@ -732,10 +789,6 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
     // Otsu 二值图能把「深底灰字」变成「白底黑字」，正是这类场景的解法。
     // 增强图只是额外输入、不改变原有档位与选优逻辑；英文关键词仍保留旧的
     // 「仅暗画面生成」策略，避免自动停止监视器每 1.2s 白跑两次逐像素处理。
-    BOOL needChinese = NO;
-    for (NSString *raw in texts) {
-        if (ACContainsChinese([raw description])) { needChinese = YES; break; }
-    }
     CGFloat meanLuma = ACMeanLuma(inFull);
     CGImageRef inEnh = NULL, inBin = NULL;
     if (meanLuma < 100 || needChinese) {
@@ -752,8 +805,23 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
     double conf = MIN(MAX(minConfidence, 0.0), 0.50);
     // v4：从识别文本提取中文提示词，喂给 Vision customWords（原版核心机制）
     NSArray<NSString *> *customWords = ACCustomWordsFromKeywords(texts);
+    int64_t ocrID = ACOCRNextID();
+    if (actionOCR) __atomic_store_n(&_lastActionOCRID, ocrID, __ATOMIC_RELAXED);
 
     dispatch_async(ACOCRQueue(), ^{
+        void (^releaseInputs)(void) = ^{
+            if (inCrop) CGImageRelease(inCrop);
+            if (inEnh) CGImageRelease(inEnh);
+            if (inBin) CGImageRelease(inBin);
+            CGImageRelease(inFull);
+        };
+        if (ACOCRIsCancelled(ocrID)) {
+            releaseInputs();
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (completion) completion(@[], @[], @"OCR 已取消（动作超时或已停止）");
+            });
+            return;
+        }
         // 精确档「全挂」只是某一次暗色/裁剪输入下的表现，不是设备能力结论（v18 已证伪）。
         // 保留精确优先 / 快速优先两种排序，由动作里的「档位」决定。
         NSArray *fast = @[
@@ -809,58 +877,79 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
         // 所以这里原样复现旧版配置先跑一次；认到中文就直接用，不再走后面的
         // 复杂档位。这是有真机成功证据的路径，优先级最高。
         BOOL classicOK = NO;
+        BOOL cancelled = NO;
         if (needChinese) {
-            VNRecognizeTextRequest *cls = [self ac_textRequestForKeywords:texts
-                                                                  precise:YES];
-            // v6.1 关键：经典路径必须用原始全分辨率 CGImage（rawCG，1290×2796），
-            // 绝不能用 inFull —— ACPreparedCGImage 会把最长边压到 1600（2796→1599，
-            // 缩小 43%），小字「免费听25天」被降采样糊成 Dfr25% 乱码。
-            // 旧版能认中文正是因为它直接喂 shot.CGImage，没有任何重绘/缩放。
-            CGImageRef classicCG = rawCG;
-            VNImageRequestHandler *hcls = [[VNImageRequestHandler alloc]
-                initWithCGImage:classicCG options:@{}];
-            NSError *ecls = nil;
-            BOOL okCls = [hcls performRequests:@[cls] error:&ecls];
-            NSArray *resCls = okCls ? (cls.results ?: @[]) : @[];
-            NSUInteger zhCls = resCls.count ? ACChineseLineCount(resCls) : 0;
-            // 显式语言配置失败时，复刻旧版 fallback：去掉语言、保留档位再试一次
-            if (!okCls) {
+            if (ACOCRIsCancelled(ocrID)) { cancelled = YES; }
+            if (!cancelled) {
+                VNRecognizeTextRequest *cls = [self ac_textRequestForKeywords:texts
+                                                                      precise:YES];
+                if (@available(iOS 16.0, *)) {
+                    if (customWords.count) {
+                        @try { [cls setValue:customWords forKey:@"customWords"]; }
+                        @catch (NSException *e) { ACLog(@"经典路径设置 customWords 失败: %@", e.reason); }
+                    }
+                }
+                // v6.1 关键：经典路径必须用原始全分辨率 CGImage（rawCG，1290×2796），
+                // 绝不能用 1600 上限的缩图，小字「免费听25天」会被降采样糊成 Dfr25% 乱码。
+                CGImageRef classicCG = rawCG;
+                VNImageRequestHandler *hcls = [[VNImageRequestHandler alloc]
+                    initWithCGImage:classicCG options:@{}];
+                NSError *ecls = nil;
+                BOOL okCls = [hcls performRequests:@[cls] error:&ecls];
+                NSArray *resCls = okCls ? (cls.results ?: @[]) : @[];
+                NSUInteger zhCls = resCls.count ? ACChineseLineCount(resCls) : 0;
+                NSUInteger hitCls = resCls.count ? ACMatchedLineCount(resCls, texts) : 0;
+                // 显式语言配置失败时，复刻旧版 fallback：去掉语言、保留档位再试一次
+                if (!okCls) {
                 VNRecognizeTextRequest *fb = [[VNRecognizeTextRequest alloc] init];
                 fb.recognitionLevel = cls.recognitionLevel;
                 fb.usesLanguageCorrection = cls.usesLanguageCorrection;
-                VNImageRequestHandler *h2 = [[VNImageRequestHandler alloc]
-                    initWithCGImage:classicCG options:@{}];
-                ecls = nil;
-                if ([h2 performRequests:@[fb] error:&ecls]) {
-                    cls = fb;
-                    resCls = cls.results ?: @[];
-                    zhCls = resCls.count ? ACChineseLineCount(resCls) : 0;
-                    okCls = YES;
+                if (@available(iOS 16.0, *)) {
+                    if (customWords.count) {
+                        @try { [fb setValue:customWords forKey:@"customWords"]; }
+                        @catch (NSException *e) { ACLog(@"经典兜底设置 customWords 失败: %@", e.reason); }
+                    }
                 }
-            }
-            [trace addObject:[NSString stringWithFormat:
-                @"经典中文(Accurate+校正+zh-Hans/en-US):%@%lu行/中文%lu%@",
-                okCls ? @"OK " : @"失败 ", (unsigned long)resCls.count, (unsigned long)zhCls,
-                (!okCls && ecls.localizedDescription) ?
-                    [NSString stringWithFormat:@"(错误:%@)", ecls.localizedDescription] : @""]];
-            if (zhCls > 0) {
-                best = cls; bestResults = resCls; bestName = @"经典中文";
-                bestScore = (NSInteger)(zhCls * 100 + resCls.count);
-                bestZh = zhCls; bestCG = classicCG; bestPt = fullPt; bestIsCrop = NO;
-                prefs[@"full"] = @"经典中文";
-                classicOK = YES;
-                [perInput addObject:[NSString stringWithFormat:
-                    @"全屏 中文%lu/共%lu行(经典)", (unsigned long)zhCls, (unsigned long)resCls.count]];
+                VNImageRequestHandler *h2 = [[VNImageRequestHandler alloc]
+                        initWithCGImage:classicCG options:@{}];
+                    ecls = nil;
+                    if ([h2 performRequests:@[fb] error:&ecls]) {
+                        cls = fb;
+                        resCls = cls.results ?: @[];
+                        zhCls = resCls.count ? ACChineseLineCount(resCls) : 0;
+                        hitCls = resCls.count ? ACMatchedLineCount(resCls, texts) : 0;
+                        okCls = YES;
+                    }
+                }
+                [trace addObject:[NSString stringWithFormat:
+                    @"经典中文(Accurate+校正+zh-Hans/en-US):%@%lu行/中文%lu/命中%lu%@",
+                    okCls ? @"OK " : @"失败 ", (unsigned long)resCls.count,
+                    (unsigned long)zhCls, (unsigned long)hitCls,
+                    (!okCls && ecls.localizedDescription) ?
+                        [NSString stringWithFormat:@"(错误:%@)", ecls.localizedDescription] : @""]];
+                // 只有真正命中关键词才提前采用；认到无关中文行仍继续跑其它档位/输入
+                NSInteger clsScore = (NSInteger)(hitCls * 10000 + zhCls * 100 + resCls.count);
+                if (clsScore > bestScore) {
+                    best = cls; bestResults = resCls; bestName = @"经典中文";
+                    bestScore = clsScore;
+                    bestZh = zhCls; bestCG = classicCG; bestPt = fullPt; bestIsCrop = NO;
+                }
+                if (hitCls > 0) {
+                    prefs[@"full"] = @"经典中文";
+                    classicOK = YES;
+                    [perInput addObject:[NSString stringWithFormat:
+                        @"全屏 中文%lu/共%lu行/命中%lu(经典)",
+                        (unsigned long)zhCls, (unsigned long)resCls.count, (unsigned long)hitCls]];
+                }
             }
         }
 
         // 输入顺序：框选裁剪 → 全屏 → 全屏增强 → 全屏二值。
-        // 任一份认到中文就停；全局按「中文行数×100+总行数」选最优，
-        // 坐标按选中那份输入换算回全屏，这样「哪份输入有效」在诊断里一目了然。
-        // v6：经典中文路径已命中时 stopped=YES，直接跳过所有复杂档位。
+        // 判据是「命中关键词」而不是「认到任意中文行」；命中即停，
+        // 全部未命中则跑完所有输入，按「命中数×10000 + 中文行数×100 + 总行数」选最优供诊断。
         BOOL stopped = classicOK;
         for (NSDictionary *in in inputs) {
-            if (stopped) break;
+            if (stopped || cancelled) break;
             NSInteger ii = [in[@"idx"] integerValue];
             CGImageRef cur = (ii == 0) ? inCrop : (ii == 1) ? inFull : (ii == 2) ? inEnh : inBin;
             CGRect curPt = (ii == 0) ? cropPt : fullPt;
@@ -869,6 +958,7 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
             if (!isCrop) ranFull = YES;
             NSUInteger inBestZh = 0, inBestLines = 0;
             for (NSDictionary *m in orderedModes(key)) {
+                if (ACOCRIsCancelled(ocrID)) { cancelled = YES; break; }
                 VNRecognizeTextRequest *r = ACMakeOCRRequest([m[@"acc"] boolValue],
                                                             [m[@"corr"] boolValue],
                                                             [m[@"lang"] integerValue],
@@ -880,14 +970,15 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
                 BOOL ok = [h performRequests:@[r] error:&e];
                 NSArray *res = ok ? (r.results ?: @[]) : @[];
                 NSUInteger zh = res.count ? ACChineseLineCount(res) : 0;
-                [trace addObject:[NSString stringWithFormat:@"%@/%@:%@%lu行/中文%lu",
+                NSUInteger hit = res.count ? ACMatchedLineCount(res, texts) : 0;
+                [trace addObject:[NSString stringWithFormat:@"%@/%@:%@%lu行/中文%lu/命中%lu",
                     tag, m[@"name"], ok ? @"OK " : @"失败 ",
-                    (unsigned long)res.count, (unsigned long)zh]];
+                    (unsigned long)res.count, (unsigned long)zh, (unsigned long)hit]];
                 if (!ok) {
                     if (!firstErr) firstErr = e.localizedDescription ?: @"未知错误";
                     continue;
                 }
-                NSInteger score = (NSInteger)(zh * 100 + res.count);
+                NSInteger score = (NSInteger)(hit * 10000 + zh * 100 + res.count);
                 if (score > bestScore) {
                     bestScore = score; best = r; bestResults = res;
                     bestName = m[@"name"]; bestZh = zh;
@@ -896,8 +987,8 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
                 if (zh > inBestZh || (zh == inBestZh && res.count > inBestLines)) {
                     inBestZh = zh; inBestLines = res.count;
                 }
-                // 认到中文（或关键词本就不含中文）才停；否则继续下一档、下一份输入
-                if (res.count > 0 && (!needChinese || zh > 0)) {
+                // 命中关键词才停；否则继续下一档、下一份输入
+                if (hit > 0) {
                     prefs[key] = m[@"name"];
                     stopped = YES;
                     break;
@@ -905,6 +996,13 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
             }
             [perInput addObject:[NSString stringWithFormat:@"%@ 中文%lu/共%lu行",
                 tag, (unsigned long)inBestZh, (unsigned long)inBestLines]];
+        }
+        if (cancelled) {
+            releaseInputs();
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (completion) completion(@[], @[], @"OCR 已取消（动作超时或已停止）");
+            });
+            return;
         }
 
         NSString *inputDesc = bestIsCrop
@@ -990,10 +1088,7 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
         UIImage *ocrUIImage = [UIImage imageWithCGImage:bestCG];
         UIImage *enhImg = inEnh ? [UIImage imageWithCGImage:inEnh] : nil;
         UIImage *binImg = inBin ? [UIImage imageWithCGImage:inBin] : nil;
-        if (inCrop) CGImageRelease(inCrop);
-        if (inEnh) CGImageRelease(inEnh);
-        if (inBin) CGImageRelease(inBin);
-        CGImageRelease(inFull);
+        releaseInputs();
         dispatch_async(dispatch_get_main_queue(), ^{
             self.lastOCRInfo = info;
             self.lastOCRImage = ocrUIImage;
@@ -1018,11 +1113,29 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
                 regions:(NSArray<NSValue *> *)regions
              completion:(void (^)(NSArray<ACHit *> *hits))completion {
     [self ac_captureAndOCR:texts precise:precise minConfidence:minConfidence
-                   regions:regions
+                   regions:regions actionOCR:NO
                 completion:^(NSArray<ACHit *> *hits, NSArray<NSString *> *lines, NSString *err) {
         if (err.length) ACLog(@"%@", err);
         if (completion) completion(hits);
     }];
+}
+
+- (void)recognizeTextsForAction:(NSArray<NSString *> *)texts
+                        precise:(BOOL)precise
+                  minConfidence:(double)minConfidence
+                         regions:(NSArray<NSValue *> *)regions
+                      completion:(void (^)(NSArray<ACHit *> *hits))completion {
+    [self ac_captureAndOCR:texts precise:precise minConfidence:minConfidence
+                   regions:regions actionOCR:YES
+                completion:^(NSArray<ACHit *> *hits, NSArray<NSString *> *lines, NSString *err) {
+        if (err.length) ACLog(@"%@", err);
+        if (completion) completion(hits);
+    }];
+}
+
+- (void)cancelLatestActionOCR {
+    int64_t target = __atomic_load_n(&_lastActionOCRID, __ATOMIC_RELAXED);
+    if (target > 0) __atomic_store_n(&gACOCRCancelledID, target, __ATOMIC_RELAXED);
 }
 
 - (void)diagnoseTexts:(NSArray<NSString *> *)texts
@@ -1033,7 +1146,7 @@ static NSUInteger ACChineseLineCount(NSArray *obs) {
                                 NSArray<NSString *> *lines,
                                 NSString *errorText))completion {
     [self ac_captureAndOCR:texts precise:precise minConfidence:minConfidence
-                   regions:regions completion:completion];
+                   regions:regions actionOCR:NO completion:completion];
 }
 
 #pragma mark - 识图（灰度 NCC 模板匹配 / 金字塔加速）

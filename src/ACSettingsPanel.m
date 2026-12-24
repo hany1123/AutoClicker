@@ -468,9 +468,16 @@ static char kACFieldKey;
         [[ACFloatingPanel shared] flashToast:@"重启 App 后生效；无 UI 时连按 3 次音量键可唤出设置"];
     }];
     [self switchRow:@"执行时显示点击位置（红色准星）" on:c.showTapMarker changed:^(UIView *v) { [ACConfig shared].showTapMarker = [(UISwitch *)v isOn]; }];
+#ifdef AC_NO_SYSTEM_HOOKS
+    NSString *adSpeedTitle = @"广告加速（AVPlayer 16 倍速·本档无效）";
+    NSString *blockJumpTitle = @"拦截浏览器跳转（本档无效）";
+#else
+    NSString *adSpeedTitle = @"广告加速（AVPlayer 16 倍速）";
+    NSString *blockJumpTitle = @"拦截浏览器跳转";
+#endif
     [self switchRow:@"防录屏防截屏（被捕获时隐藏内容）" on:c.antiCapture changed:^(UIView *v) { [ACConfig shared].antiCapture = [(UISwitch *)v isOn]; }];
-    [self switchRow:@"广告加速（AVPlayer 16 倍速）" on:c.adSpeed changed:^(UIView *v) { [ACConfig shared].adSpeed = [(UISwitch *)v isOn]; }];
-    [self switchRow:@"拦截浏览器跳转" on:c.blockJump changed:^(UIView *v) { [ACConfig shared].blockJump = [(UISwitch *)v isOn]; }];
+    [self switchRow:adSpeedTitle on:c.adSpeed changed:^(UIView *v) { [ACConfig shared].adSpeed = [(UISwitch *)v isOn]; }];
+    [self switchRow:blockJumpTitle on:c.blockJump changed:^(UIView *v) { [ACConfig shared].blockJump = [(UISwitch *)v isOn]; }];
     [self switchRow:@"自动关闭系统弹出界面" on:c.autoClosePopup changed:^(UIView *v) { [ACConfig shared].autoClosePopup = [(UISwitch *)v isOn]; }];
     [self switchRow:@"悬浮球显示" on:c.floatMode changed:^(UIView *v) { [ACConfig shared].floatMode = [(UISwitch *)v isOn]; }];
     [self switchRow:@"贴边变白色长条（吸附隐藏）" on:c.floatEdge changed:^(UIView *v) {
@@ -489,14 +496,20 @@ static char kACFieldKey;
     note.numberOfLines = 0;
     note.font = [UIFont systemFontOfSize:11];
     note.textColor = ACPanelMuted;
-    note.text = @"【动作】9 种动作（点击/双击/长按/滑动/等待/识图/识色/识字/录制），可屏幕选点、设执行次数与间隔。\n"
+#ifdef AC_NO_SYSTEM_HOOKS
+    NSString *stopChannels = @"本档（无系统挂钩）急停三通道：音量键 / 点悬浮球 / 长按悬浮球；屏幕三连击、广告加速、拦截跳转均在完整版生效。";
+#else
+    NSString *stopChannels = @"定时启动/停止填 HH:MM（如 08:30）。急停四通道：音量键 / 点悬浮球 / 长按悬浮球 / 屏幕三连击。";
+#endif
+    note.text = [NSString stringWithFormat:
+                 @"【动作】9 种动作（点击/双击/长按/滑动/等待/识图/识色/识字/录制），可屏幕选点、设执行次数与间隔。\n"
                  "【手机端识别】识图用「屏幕框选图案做模板」拖一下截模板；识色用「屏幕取色」点一下自动填坐标和颜色；识字用「识字测试」查看屏幕认到的原文。\n"
                  "【脚本】另存 / 加载 / 改名 / 删除 / 导入导出；左滑快捷设默认、自启、删除，右滑快速加载；「默认配置」启动时自动载入。\n"
                  "【容错循环】动作没命中会自动重试，仍失败就跳过继续，下一轮从头再来，不会因单个动作停摆。\n"
                  "【自动停止】屏幕出现「自动停止关键词」即全局急停。识字支持 * 通配（解锁第*天，*=1~30）。\n"
                  "【悬浮球】拖到左右边缘停留几秒后收成白色长条，点长条展开；延迟时间可自定义。\n"
-                 "定时启动/停止填 HH:MM（如 08:30）。急停四通道：音量键 / 点悬浮球 / 长按悬浮球 / 屏幕三连击。\n"
-                 "若出现触摸拦截：打开「无 UI 模式」并重启 App；无 UI 时连按 3 次音量键可唤出设置。";
+                 "%@\n"
+                 "若出现触摸拦截：打开「无 UI 模式」并重启 App；无 UI 时连按 3 次音量键可唤出设置。", stopChannels];
     [_scroll addSubview:note];
     _y += 275;
 }

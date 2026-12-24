@@ -18,6 +18,7 @@
 
 // 点击 / 双击 / 长按
 @property (nonatomic, assign) CGFloat  x, y;
+@property (nonatomic, assign) BOOL   hasCoordinate;    // 显式配置过坐标（允许合法的 0,0）
 @property (nonatomic, assign) NSInteger tapHoldMs;         // 点击按下时长
 @property (nonatomic, assign) NSInteger longPressMs;       // 长按按下时长
 @property (nonatomic, assign) NSInteger doubleTapHoldMs;   // 双击按下时长

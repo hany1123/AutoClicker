@@ -16,6 +16,7 @@
         _type = ACActionTypeTap;
         _note = @"";
         _repeatCount = 1;
+        _hasCoordinate = NO;
         _perActionWaitMs = 100;
         _timeoutMs = 0;            // 0 = 跟随设置里的全局超时
         _tapHoldMs = 60;
@@ -53,6 +54,8 @@
     if (a.timeoutMs < 0) a.timeoutMs = 0;
     a.x = (CGFloat)ACNum(dict, @"坐标X", @"x", 0);
     a.y = (CGFloat)ACNum(dict, @"坐标Y", @"y", 0);
+    a.hasCoordinate = (dict[@"坐标X"] != nil || dict[@"x"] != nil ||
+                       dict[@"坐标点列表"] != nil || dict[@"points"] != nil);
     a.tapHoldMs       = (NSInteger)ACNum(dict, @"点击按下时长", @"tapHoldMs", 60);
     a.longPressMs     = (NSInteger)ACNum(dict, @"长按按下时长", @"longPressMs", 1000);
     a.doubleTapHoldMs = (NSInteger)ACNum(dict, @"双击按下时长", @"doubleTapHoldMs", 60);
@@ -85,9 +88,9 @@
     a.clickTargetOnSuccess = ACBool(dict, @"识别成功后点击目标", @"clickTargetOnSuccess", YES);
     a.waitMs        = (NSInteger)ACNum(dict, @"等待时间", @"waitMs", 500);
     a.similarity    = ACNum(dict, @"匹配相似度", @"similarity", 0.75);
-    // 识字动作里相似度 = 最低识别置信度。旧示范脚本里的 0.80 会把中文结果几乎
-    // 全部过滤掉，加载时统一收敛到 0.30（执行层还有 0.5 上限保护）。
-    if (a.type == ACActionTypeFindText && a.similarity > 0.5) a.similarity = 0.30;
+    // 识字动作里相似度 = 最低识别置信度。与编辑器/执行层口径统一：0.05~0.50，
+    // 旧脚本里的 0.80 会封顶到 0.50（默认仍是 0.30）。
+    if (a.type == ACActionTypeFindText) a.similarity = MIN(MAX(a.similarity, 0.05), 0.50);
     a.playbackSpeed = ACNum(dict, @"录制回放倍数", @"playbackSpeed", 1.0);
     a.stopScope = (NSInteger)ACNum(dict, @"停止范围", @"stopScope", 1);
     for (id e in ACArr(dict, @"录制事件列表", @"recordEvents")) {
@@ -185,7 +188,7 @@
         case ACActionTypeTap:
         case ACActionTypeDoubleTap:
         case ACActionTypeLongPress:
-            if (self.points.count > 0) return YES;
+            if (self.points.count > 0 || self.hasCoordinate) return YES;
             return (self.x > 0 || self.y > 0);
         case ACActionTypeSwipe:
             if (self.tracks.count > 0) return YES;

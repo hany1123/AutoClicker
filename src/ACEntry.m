@@ -79,14 +79,16 @@ static void ACCloseSystemPopup(void) {
     UIViewController *root = w.rootViewController;
     if (!root) return;
     UIViewController *p = root.presentedViewController;
-    // 只关闭系统样式弹窗，应用自身的设置面板不误伤
+    // 只关闭系统 alert/actionSheet 样式的弹窗；宿主自定义页面（登录/支付/权限）
+    // 一律不动，避免「自动关闭系统弹出界面」误伤宿主业务。
     while (p) {
-        BOOL isOurs = [p isKindOfClass:[UIAlertController class]] &&
+        BOOL isSystemAlert = [p isKindOfClass:[UIAlertController class]];
+        BOOL isOurs = isSystemAlert &&
                       ([((UIAlertController *)p).title containsString:@"连点器"] ||
                        [p.view.accessibilityIdentifier hasPrefix:@"LBB5_AC"]);
-        if (!isOurs) {
+        if (isSystemAlert && !isOurs) {
             [p dismissViewControllerAnimated:YES completion:nil];
-            ACLog(@"已自动关闭弹出界面：%@", NSStringFromClass([p class]));
+            ACLog(@"已自动关闭系统弹窗：%@", NSStringFromClass([p class]));
             return;
         }
         p = p.presentedViewController;

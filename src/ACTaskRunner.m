@@ -122,6 +122,7 @@
     [ACOriginalBridge stopExecution];      // 桥接模式下停掉原版执行器
     [[ACRecorder shared] stopPlayback];
     [[HIDTouch shared] cancelAllTouches];  // 抬起所有按下中的手指，避免"按住不放"
+    [[ACRecognition shared] cancelLatestActionOCR];  // 正在进行的动作 OCR 尽早退出
     if (self.running) self.hintText = @"请求停止…";
     ACLog(@"请求停止执行");
 }
@@ -135,6 +136,7 @@
     [[ACRecorder shared] stopPlayback];
     [[HIDTouch shared] cancelAllTouches];
     [[ACAutoStart shared] cancelPending];
+    [[ACRecognition shared] cancelLatestActionOCR];
     dispatch_async(dispatch_get_main_queue(), ^{
         r.running = NO;
         r.currentRound = 0;
@@ -184,6 +186,7 @@
     _monitorActive = YES;
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL inFlight = NO;    // 上一次 OCR 未回时不重复入队，避免串行队列积压
         while (self.running && !self->_stopRequested &&
                self->_monitorGen == gen) {
             // 可中断的等待，停止时不用等满一个间隔
@@ -194,17 +197,21 @@
                 left -= step;
             }
             if (!self.running || self->_stopRequested || self->_monitorGen != gen) break;
+            if (inFlight) continue;
 
             dispatch_semaphore_t sem = dispatch_semaphore_create(0);
             __block BOOL found = NO;
             __block NSString *hitText = nil;
+            inFlight = YES;
             dispatch_async(dispatch_get_main_queue(), ^{
                 [[ACRecognition shared] recognizeTexts:keywords precise:NO regions:nil
                     completion:^(NSArray<ACHit *> *hits) {
                         if (hits.count) { found = YES; hitText = hits.firstObject.text; }
+                        inFlight = NO;
                         dispatch_semaphore_signal(sem);
                     }];
             });
+            // 同一监视线程内顺序执行，inFlight 无数据竞争；OCR 请求本身串行排空
             dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
             if (!self.running || self->_stopRequested || self->_monitorGen != gen) break;
             if (found) {
@@ -304,7 +311,7 @@ static void ACUnmarkActionActive(ACAction *a) {
     if (timeout < 200) timeout = 200;
     if (timeout > 120000) timeout = 120000;
     NSTimeInterval deadline = [NSDate timeIntervalSinceReferenceDate] + timeout / 1000.0;
-    // 同一个截止时间也交给 OCR：单次识别最长只能占到「等待超时」，不会一个人吃掉几十秒
+    // 截止时间约束重试循环；OCR 由 recognizeForAction 在超时后主动取消，不再残留串行队列
     _actionDeadlineUptime = [NSProcessInfo processInfo].systemUptime + timeout / 1000.0;
     // 重试次数只是上限，真正决定「等多久」的是超时窗口；点击类动作重试没有意义
     NSInteger maxTries = isRecognition
@@ -550,21 +557,22 @@ static void ACUnmarkActionActive(ACAction *a) {
     if (a.type == ACActionTypeFindText && a.imageBase64.count) {
         return [r matchImages:a.imageBase64 regions:nil similarity:0.70 image:shot];
     }
-    // 识字是异步的 Vision 请求，用信号量同步到执行队列
+    // 识字是异步的 Vision 请求，用信号量同步到执行队列；动作专用入口支持超时取消
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
-    [r recognizeTexts:a.texts precise:a.preciseText minConfidence:a.similarity
-              regions:a.regions completion:^(NSArray<ACHit *> *hits) {
+    [r recognizeTextsForAction:a.texts precise:a.preciseText minConfidence:a.similarity
+                       regions:a.regions completion:^(NSArray<ACHit *> *hits) {
         result = hits;
         dispatch_semaphore_signal(sem);
     }];
-    // 急停立刻跳出；OCR 回调万一不回来，按当前动作的「等待超时」兜底（默认最长 8 秒），
-    // 按「未命中」交给上层容错循环，绝不让一个动作把整轮/整个脚本永久卡死。
+    // 急停 / 超时立刻跳出，并取消串行队列里尚未跑完的该次 OCR，
+    // 避免幽灵请求拖慢后续动作与自动停止监视器。
     NSTimeInterval now = [NSProcessInfo processInfo].systemUptime;
     NSTimeInterval deadline = (_actionDeadlineUptime > now) ? _actionDeadlineUptime : now + 8.0;
     while (dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC)) != 0) {
-        if (_stopRequested) break;
+        if (_stopRequested) { [r cancelLatestActionOCR]; break; }
         if ([NSProcessInfo processInfo].systemUptime > deadline) {
-            ACLog(@"识字等待超时，按未命中处理（跳到下一个动作）");
+            ACLog(@"识字等待超时，取消本次 OCR 并按未命中处理（跳到下一个动作）");
+            [r cancelLatestActionOCR];
             break;
         }
     }
