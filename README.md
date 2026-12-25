@@ -2,7 +2,7 @@
 
 > 开源、免费、无广告的 iOS 进程内自动化辅助插件。支持动作编排、屏幕识别、容错跳过与随宿主启动自动执行。
 >
-> **当前正式版本：V1正式版**（内部构建号 `v22`，产物名 `AutoClicker_v22.dylib`）
+> **当前正式版本：V1正式版**（内部构建号 `v24`，产物名 `AutoClicker_v24.dylib`）
 
 ---
 
@@ -22,14 +22,14 @@
 
 ## 二、安装与注入
 
-本项目的交付物为裸 `arm64` `.dylib`（已去除第三方注入依赖，仅链接系统库，install name 为 `@rpath/AutoClicker_v22.dylib`）。
+本项目的交付物为裸 `arm64` `.dylib`（已去除第三方注入依赖，仅链接系统库，install name 为 `@rpath/AutoClicker_v24.dylib`）。
 
-1. 在 [Releases](https://github.com/hany1123/LBB5AutoClicker/releases/latest) 下载 `AutoClicker_v22.dylib`。
+1. 在 [Releases](https://github.com/hany1123/AutoClicker/releases/latest) 下载 `AutoClicker_v24.dylib`。
 2. 使用 TrollFools 等注入工具，将 dylib 注入目标 App 的 `Frameworks/` 目录；或直接使用附带 `.deb`。
 3. 重启目标 App，屏幕右侧出现白色悬浮球即注入成功；点击悬浮球 →「设置」进入配置面板。
 4. 升级时**必须重新注入新文件名对应的 dylib**，旧版本注入路径不会自动生效。
 
-> 提供两个功能变体用于排查：`AutoClicker_v22.dylib`（完整版）与 `AutoClicker_NoHooks_v22.dylib`（不挂钩 UIApplication / AVPlayer），另有 `AutoClicker_Probe_v22.dylib` 空探针。
+> 提供两个功能变体用于排查：`AutoClicker_v24.dylib`（完整版）与 `AutoClicker_NoHooks_v24.dylib`（不挂钩 UIApplication / AVPlayer），另有 `AutoClicker_Probe_v24.dylib` 空探针。
 
 ---
 
@@ -84,8 +84,8 @@
 
 设置页底部「⑥ 关于与更新」提供：
 
-- **检查更新**：异步请求 GitHub REST API `https://api.github.com/repos/hany1123/LBB5AutoClicker/releases/latest`，读取 `tag_name` 与 `html_url`，与当前正式版 `V1正式版` 按数字版本号比较；发现新版本时弹窗提示并可跳转发行版页面，或复制开源地址。网络失败会如实提示，不影响插件功能。
-- **开源地址**：`https://github.com/hany1123/LBB5AutoClicker`，点击直接打开。
+- **检查更新**：异步请求 GitHub REST API `https://api.github.com/repos/hany1123/AutoClicker/releases/latest`，读取 `tag_name` 与 `html_url`，与当前正式版 `V1正式版` 按数字版本号比较；发现新版本时弹窗提示并可跳转发行版页面，或复制开源地址。网络失败会如实提示，不影响插件功能。
+- **开源地址**：`https://github.com/hany1123/AutoClicker`，点击直接打开。
 
 ---
 
@@ -114,4 +114,4 @@ GitHub Actions 工作流 `.github/workflows/build.yml` 会自动编译完整版�
 
 | 正式版 | 构建号 | 主要变化 |
 |---|---|---|
-| V1正式版 | v22 | 正式命名「自动点击器」；按原版逆向修复取色/识色 Quartz y 翻转与放大网格错位；取色准星细线大圆去红框；长标签弹窗动态加宽；吸附、配置持久化、识别门控防盲点；免责声明、GitHub 自动更新与开源地址 |
+| V1正式版 | v24 | 正式命名「自动点击器」；按原版逆向修复取色/识色 Quartz y 翻转与放大网格错位；取色准星细线大圆去红框；长标签弹窗动态加宽；吸附、配置持久化、识别门控防盲点；免责声明、GitHub 自动更新与开源地址 |

@@ -1,8 +1,8 @@
 Package: cn.autoclicker
-Name: 连点器
+Name: 自动点击器
 Version: 1.0.0
 Architecture: iphoneos-arm64
-Description: 复刻老贝贝连点器5.0的九类动作、脚本管理、悬浮球与辅助功能，并新增随软件启动自动执行点击。
+Description: 自动点击器 V1正式版：九类动作、屏幕识别、脚本管理、悬浮球与随软件启动自动执行，开源免费。
 Maintainer: hany
 Author: hany
 Section: Tweaks

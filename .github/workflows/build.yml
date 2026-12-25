@@ -49,11 +49,11 @@ jobs:
           # C1：完全不挂钩系统方法（AC_NO_SYSTEM_HOOKS）
           make clean
           AC_VARIANT=nohooks make package FINALPACKAGE=1
-          cp .theos/obj/LBB5AutoClicker.dylib out/AC_NoHooks_raw.dylib
+          cp .theos/obj/AutoClicker.dylib out/AC_NoHooks_raw.dylib
           # C2：完整功能版
           make clean
           make package FINALPACKAGE=1
-          cp .theos/obj/LBB5AutoClicker.dylib out/AC_Full_raw.dylib
+          cp .theos/obj/AutoClicker.dylib out/AC_Full_raw.dylib
           cp packages/*.deb out/deb/ 2>/dev/null || true
 
       - name: 编译空探针（纯系统库，无 hook / 无 UI）
@@ -121,13 +121,13 @@ jobs:
             for deb in out/deb/*.deb; do
               rm -rf /tmp/acdeb
               dpkg-deb -R "$deb" /tmp/acdeb
-              found=$(find /tmp/acdeb -name 'LBB5AutoClicker.dylib' | head -1)
+              found=$(find /tmp/acdeb -name 'AutoClicker.dylib' | head -1)
               if [ -n "$found" ]; then
                 dir=$(dirname "$found")
                 cp "out/AutoClicker_${V}.dylib" "$dir/AutoClicker_${V}.dylib"
                 ldid -S "$dir/AutoClicker_${V}.dylib"
                 rm -f "$found"
-                plist=$(find /tmp/acdeb -name 'LBB5AutoClicker.plist' | head -1)
+                plist=$(find /tmp/acdeb -name 'AutoClicker.plist' | head -1)
                 if [ -n "$plist" ]; then mv "$plist" "$dir/AutoClicker_${V}.plist"; fi
               fi
               rm -f "$deb"

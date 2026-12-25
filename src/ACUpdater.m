@@ -4,9 +4,9 @@
 #import "ACUpdater.h"
 #import <UIKit/UIKit.h>
 
-static NSString * const kACRepoURL       = @"https://github.com/hany1123/LBB5AutoClicker";
+static NSString * const kACRepoURL       = @"https://github.com/hany1123/AutoClicker";
 static NSString * const kACReleaseTag    = @"V1正式版";
-static NSString * const kACReleasesAPI   = @"https://api.github.com/repos/hany1123/LBB5AutoClicker/releases/latest";
+static NSString * const kACReleasesAPI   = @"https://api.github.com/repos/hany1123/AutoClicker/releases/latest";
 
 @implementation ACUpdater
 
