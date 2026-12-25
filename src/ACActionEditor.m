@@ -1604,20 +1604,41 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
     _colorMenuHex.text = [NSString stringWithFormat:@"#%06lX", (long)rgb];
     _colorMenuSwatch.backgroundColor = [self acColorFromRGB:rgb];
 
+    // v20 决定性修复：旧实现把整张 1290×2796 截图放大 14 倍后，用 (6-cx)*14 / (6-cy)*14
+    // 的巨大负偏移 CGContextDrawImage 进 182×182 小上下文，设备像素偏移达 -76356，
+    // 超出 Quartz 16.16 定点坐标范围（±32767）→ 画面上下翻转并错位到屏内任意区域，
+    // 所以放大网格显示的完全不是准星下的像素；而 HEX/色块走 rgbAtPoint 反而是对的。
+    // 改为先裁出准星周围 13×13 原始像素，再逐格用与 HEX 完全相同的 rgbAtPoint 取色绘制，
+    // 彻底去掉大偏移与 CGContextDrawImage 的方向歧义，保证网格中心格 == HEX 值。
     CGImageRef cg = _colorMenuShot.CGImage;
     if (!cg) return;
     CGFloat scale = _colorMenuShot.scale > 0 ? _colorMenuShot.scale : 1.0;
-    CGFloat cx = round(_colorMenuPoint.x * scale);
-    CGFloat cy = round(_colorMenuPoint.y * scale);
-    CGFloat side = kACColorCell * (kACColorHalf * 2 + 1);
+    NSInteger sidePx = kACColorHalf * 2 + 1;
+    NSInteger W = (NSInteger)CGImageGetWidth(cg), H = (NSInteger)CGImageGetHeight(cg);
+    if (W < sidePx || H < sidePx) return;
+    NSInteger cx = (NSInteger)round(_colorMenuPoint.x * scale);
+    NSInteger cy = (NSInteger)round(_colorMenuPoint.y * scale);
+    NSInteger x0 = MAX(0, MIN(cx - kACColorHalf, W - sidePx));
+    NSInteger y0 = MAX(0, MIN(cy - kACColorHalf, H - sidePx));
+    CGImageRef sub = CGImageCreateWithImageInRect(cg, CGRectMake(x0, y0, sidePx, sidePx));
+    if (!sub) return;
+    UIImage *crop = [UIImage imageWithCGImage:sub scale:1.0 orientation:UIImageOrientationUp];
+    CGImageRelease(sub);
+
+    CGFloat side = kACColorCell * sidePx;
     UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), YES, [UIScreen mainScreen].scale);
     CGContextRef ctx = UIGraphicsGetCurrentContext();
-    CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
-    CGRect draw = CGRectMake((kACColorHalf - cx) * kACColorCell,
-                             (kACColorHalf - cy) * kACColorCell,
-                             CGImageGetWidth(cg) * kACColorCell,
-                             CGImageGetHeight(cg) * kACColorCell);
-    CGContextDrawImage(ctx, draw, cg);
+    for (NSInteger j = 0; j < sidePx; j++) {
+        for (NSInteger i = 0; i < sidePx; i++) {
+            uint32_t c = [r rgbAtPoint:CGPointMake(i, j) image:crop];
+            UIColor *col = [UIColor colorWithRed:((c >> 16) & 0xFF) / 255.0
+                                           green:((c >> 8) & 0xFF) / 255.0
+                                            blue:(c & 0xFF) / 255.0 alpha:1];
+            CGContextSetFillColorWithColor(ctx, col.CGColor);
+            CGContextFillRect(ctx, CGRectMake(i * kACColorCell, j * kACColorCell,
+                                              kACColorCell + 0.5, kACColorCell + 0.5));
+        }
+    }
     UIImage *zoom = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     _colorMenuGrid.image = zoom;
