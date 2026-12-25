@@ -73,6 +73,7 @@ static NSString *ACShortLabel(NSString *label) {
 @interface ACCompactAlert : NSObject
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, copy) NSString *message;
+@property (nonatomic, assign) CGFloat tagWidth;          // v19：按实际字段标签宽度动态计算
 @property (nonatomic, strong) NSMutableArray<UITextField *> *textFields;
 @property (nonatomic, strong) NSMutableArray<ACCompactAction *> *actions;
 + (instancetype)alertControllerWithTitle:(NSString *)title message:(NSString *)message
@@ -97,6 +98,7 @@ static ACCompactAlert *gACPresentedCompactAlert = nil;   // 展示期间强引�
                           preferredStyle:(UIAlertControllerStyle)style {
     ACCompactAlert *o = [[self alloc] init];
     o.title = title; o.message = message;
+    o.tagWidth = 64.0;
     o.textFields = [NSMutableArray array];
     o.actions = [NSMutableArray array];
     return o;
@@ -115,7 +117,18 @@ static ACCompactAlert *gACPresentedCompactAlert = nil;   // 展示期间强引�
 }
 - (void)presentFromWindow:(UIWindow *)host completion:(void (^)(void))completion {
     CGRect b = [UIScreen mainScreen].bounds;
-    CGFloat cw = MIN(256.0, b.size.width - 40);   // 收窄弹窗，输入框同步变短
+    // v19：字段标签变长时弹窗同步加宽，保证右侧值输入框始终有 ≥150pt，不再挤压
+    CGFloat tagW = self.tagWidth > 0 ? self.tagWidth : 64.0;
+    CGFloat titleNeed = 0;
+    UIFont *btnFont = [UIFont systemFontOfSize:13];
+    for (ACCompactAction *act in self.actions) {
+        NSString *t = act.title ?: @"";
+        CGFloat tw = [t boundingRectWithSize:CGSizeMake(1000, 30)
+                                     options:NSStringDrawingUsesLineFragmentOrigin
+                                  attributes:@{NSFontAttributeName: btnFont} context:nil].size.width;
+        titleNeed = MAX(titleNeed, ceil(tw) + 28.0);
+    }
+    CGFloat cw = MIN(b.size.width - 24.0, MAX(256.0, MAX(titleNeed, tagW + 150.0 + 20.0)));
     CGFloat fieldRow = 32.0, btnRow = 32.0;
     CGFloat needH = 38.0 + self.textFields.count * fieldRow + self.actions.count * btnRow + 12.0;
     CGFloat ch = MIN(b.size.height - 70.0, needH);
@@ -829,11 +842,12 @@ static UIView *ACAccessoryView(void) {
 // 现在改成 present 完成回调里读真实 tf.bounds，白框只覆盖右侧值区，
 // 之后靠 autoresizingMask 跟随 tf 尺寸变化，键盘弹出 / 转屏都不会再错位。
 - (void)applyEditorBoxes:(ACCompactAlert *)ac {
+    CGFloat desiredTagW = ac.tagWidth > 0 ? ac.tagWidth : kACTagW;
     for (UITextField *tf in ac.textFields) {
         CGFloat w = CGRectGetWidth(tf.bounds), h = CGRectGetHeight(tf.bounds);
         if (w < 40.0 || h < 10.0) continue;
         if ([tf viewWithTag:kACEditorBoxTag]) continue;      // 只画一次
-        CGFloat tagW = MIN(kACTagW, floor(w * 0.45));
+        CGFloat tagW = MIN(desiredTagW, floor(w * 0.50));
         UIView *holder = tf.leftView;
         if (holder) {
             holder.frame = CGRectMake(0, 0, tagW, h);
@@ -869,6 +883,19 @@ static UIView *ACAccessoryView(void) {
         message:nil preferredStyle:UIAlertControllerStyleAlert];
     NSArray<NSString *> *marks = @[@"①", @"②", @"③", @"④", @"⑤", @"⑥",
                                    @"⑦", @"⑧", @"⑨", @"⑩"];
+    // v19：按本次字段最长短标签实测宽度定标签列宽，弹窗宽度随之联动
+    UIFont *tagFont = [UIFont boldSystemFontOfSize:11];
+    CGFloat tagW = 0;
+    for (NSInteger i = 0; i < (NSInteger)pairs.count; i++) {
+        NSString *s = [NSString stringWithFormat:@"%@ %@",
+                       marks[MIN(i, 9)], ACShortLabel(pairs[i][0])];
+        CGFloat tw = [s boundingRectWithSize:CGSizeMake(1000, 30)
+                                     options:NSStringDrawingUsesLineFragmentOrigin
+                                  attributes:@{NSFontAttributeName: tagFont} context:nil].size.width;
+        tagW = MAX(tagW, ceil(tw));
+    }
+    tagW = MIN(112.0, MAX(52.0, tagW + 8.0));
+    ac.tagWidth = tagW;
     __block NSInteger no = 0;
     for (NSArray *p in pairs) {
         NSInteger n = no++;
@@ -884,17 +911,17 @@ static UIView *ACAccessoryView(void) {
             tf.clipsToBounds = YES;
 
             // 框外字段名放进可伸缩容器，真实宽度由 applyEditorBoxes: 决定
-            UIView *holder = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kACTagW, 30)];
+            UIView *holder = [[UIView alloc] initWithFrame:CGRectMake(0, 0, tagW, 30)];
             holder.backgroundColor = [UIColor clearColor];
-            UILabel *tag = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, kACTagW, 30)];
+            UILabel *tag = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, tagW, 30)];
             tag.text = [NSString stringWithFormat:@"%@ %@",
                         marks[MIN(n, 9)], ACShortLabel(p[0])];
-            tag.font = [UIFont boldSystemFontOfSize:11];
+            tag.font = tagFont;
             if (@available(iOS 13.0, *)) tag.textColor = [UIColor labelColor];
             else tag.textColor = [UIColor whiteColor];
             tag.textAlignment = NSTextAlignmentLeft;
             tag.adjustsFontSizeToFitWidth = YES;
-            tag.minimumScaleFactor = 0.65;
+            tag.minimumScaleFactor = 0.85;
             tag.backgroundColor = [UIColor clearColor];
             tag.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
             [holder addSubview:tag];
@@ -2695,7 +2722,7 @@ static BOOL ACOnSuccessFromString(NSString *s) {
         [detail appendFormat:@"最佳相似度：%.2f\n", patternBest];
     } else {
         [detail appendFormat:@"档位：%@\n", a.preciseText ? @"精确优先" : @"快速优先"];
-        [detail appendFormat:@"最低置信度：%.2f\n", a.similarity];
+        [detail appendFormat:@"相似度：%.2f\n", a.similarity];
     }
     [detail appendFormat:@"识别区域：%@\n",
         a.regions.count ? [NSString stringWithFormat:@"%lu 块", (unsigned long)a.regions.count] : @"全屏"];

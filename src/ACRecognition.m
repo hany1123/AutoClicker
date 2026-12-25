@@ -379,7 +379,11 @@ static BOOL ACCaptureLooksFlat(UIImage *img) {
     if (!image) return 0;
     CGImageRef cg = image.CGImage;
     CGFloat scale = image.scale > 0 ? image.scale : 1.0;
-    int px = (int)round(point.x * scale), py = (int)round(point.y * scale);
+    // Quartz CGBitmapContext 是 y 向上：CGContextDrawImage 把图像底边放在 rect.origin.y。
+    // 因此要读屏幕自上而下第 y*scale 行，必须传 py = H - 1 - y*scale（与原版「执行取色:」完全一致）。
+    // 之前漏了这个翻转，取色/识色一直在读关于水平中线对称的另一处像素。
+    int px = (int)round(point.x * scale);
+    int py = (int)round((CGFloat)CGImageGetHeight(cg) - 1.0 - point.y * scale);
     if (px < 0 || py < 0 || px >= (int)CGImageGetWidth(cg) || py >= (int)CGImageGetHeight(cg)) return 0;
 
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
