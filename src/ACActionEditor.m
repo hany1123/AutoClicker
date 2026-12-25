@@ -68,6 +68,7 @@ static NSString *ACShortLabel(NSString *label) {
 @property (nonatomic, strong) UIColor *highlightBackgroundColor;
 @end
 @implementation ACBlockButton
+- (UIButtonType)buttonType { return UIButtonTypeCustom; }
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         [self addTarget:self action:@selector(acBlockTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -107,7 +108,7 @@ static NSString *ACShortLabel(NSString *label) {
         self.layer.borderWidth = 0.5;
         self.clipsToBounds = YES;
         self.userInteractionEnabled = YES;
-        UIButton *no = [ACBlockButton buttonWithType:UIButtonTypeCustom];
+        ACBlockButton *no = [[ACBlockButton alloc] initWithFrame:CGRectZero];
         no.tag = kACSuccessSegNoTag;
         [no setTitle:@"不点击" forState:UIControlStateNormal];
         no.titleLabel.font = [UIFont systemFontOfSize:13];
@@ -115,7 +116,7 @@ static NSString *ACShortLabel(NSString *label) {
         __weak typeof(self) weak = self;
         no.tapBlock = ^{ [weak setValue:@"不点击"]; };
         [self addSubview:no];
-        UIButton *yes = [ACBlockButton buttonWithType:UIButtonTypeCustom];
+        ACBlockButton *yes = [[ACBlockButton alloc] initWithFrame:CGRectZero];
         yes.tag = kACSuccessSegYesTag;
         [yes setTitle:@"点击" forState:UIControlStateNormal];
         yes.titleLabel.font = [UIFont systemFontOfSize:13];
@@ -276,7 +277,7 @@ static ACCompactAlert *gACPresentedCompactAlert = nil;   // 展示期间强引�
         y += fieldRow;
     }
     for (ACCompactAction *act in self.actions) {
-        ACBlockButton *btn = [ACBlockButton buttonWithType:UIButtonTypeCustom];
+        ACBlockButton *btn = [[ACBlockButton alloc] initWithFrame:CGRectZero];
         btn.frame = CGRectMake(0, y, cw, btnRow - 2);
         [btn setTitle:act.title ?: @"" forState:UIControlStateNormal];
         btn.titleLabel.font = [UIFont systemFontOfSize:13];
@@ -1003,6 +1004,7 @@ static UIView *ACAccessoryView(void) {
     tagW = MIN(112.0, MAX(52.0, tagW + 8.0));
     ac.tagWidth = tagW;
     __block NSInteger no = 0;
+    __weak typeof(ac) weakAc = ac;
     for (NSArray *p in pairs) {
         NSInteger n = no++;
         [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
@@ -1040,8 +1042,8 @@ static UIView *ACAccessoryView(void) {
                 tf.tintColor = [UIColor clearColor];
                 ACSuccessSegmentView *seg = [[ACSuccessSegmentView alloc] initWithValue:p[1]];
                 seg.textField = tf;
-                ac.successSegment = seg;
-                ac.successSegmentIndex = n;       // 挂到 tf.superview，applyEditorBoxes: 里定位
+                weakAc.successSegment = seg;
+                weakAc.successSegmentIndex = n;   // 挂到 tf.superview，applyEditorBoxes: 里定位
             }
         }];
     }
@@ -2659,7 +2661,7 @@ static ACCompactKeyWindow *gACExportWindow = nil;   // 展示期间强引用
 
     ACBlockButton * (^makeRow)(CGFloat y, NSString *glyph, NSString *text, void (^action)(void)) =
         ^ACBlockButton *(CGFloat y, NSString *glyph, NSString *text, void (^action)(void)) {
-        ACBlockButton *btn = [ACBlockButton buttonWithType:UIButtonTypeCustom];
+        ACBlockButton *btn = [[ACBlockButton alloc] initWithFrame:CGRectZero];
         btn.frame = CGRectMake(rowX, y, rowW, 46);
         btn.normalBackgroundColor = rowBg;
         btn.highlightBackgroundColor = rowHi;
@@ -2710,7 +2712,7 @@ static ACCompactKeyWindow *gACExportWindow = nil;   // 展示期间强引用
         [self shareCurrentConfigJSON:json inWindow:window];
     });
 
-    ACBlockButton *cancel = [ACBlockButton buttonWithType:UIButtonTypeCustom];
+    ACBlockButton *cancel = [[ACBlockButton alloc] initWithFrame:CGRectZero];
     cancel.frame = CGRectMake(rowX, 202, rowW, 40);
     cancel.normalBackgroundColor = [UIColor colorWithRed:0.22 green:0.245 blue:0.290 alpha:1];
     cancel.highlightBackgroundColor = [UIColor colorWithRed:0.28 green:0.310 blue:0.365 alpha:1];
