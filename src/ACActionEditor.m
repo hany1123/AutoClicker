@@ -46,6 +46,7 @@ static NSString *ACShortLabel(NSString *label) {
     if ([label hasPrefix:@"识别区域"])            return @"区域";
     if ([label hasPrefix:@"回放倍数"])            return @"倍数";
     if ([label hasPrefix:@"停止范围"])            return @"停止范围";
+    if ([label hasPrefix:@"动作描述"])            return @"描述";
     if ([label hasPrefix:@"等待超时"])            return @"超时ms";
     return [label substringToIndex:MIN(6, label.length)];
 }
@@ -260,6 +261,7 @@ static ACCompactAlert *gACPresentedCompactAlert = nil;   // 展示期间强引�
     BOOL         _colorMenuFromEditor;
     NSTimer     *_colorNudgeTimer;
     NSInteger    _colorNudgeDir;
+    CFAbsoluteTime _colorLastCaptureTime;
     // 识色动作编辑面板（颜色列表：色块 + #HEX + 归一化坐标 + 删除 + 继续添加）
     UIWindow    *_colorEditorWindow;
     UIView      *_colorEditorCard;
@@ -300,6 +302,7 @@ static ACCompactAlert *gACPresentedCompactAlert = nil;   // 展示期间强引�
 - (void)showColorEditorForAction:(ACAction *)a index:(NSInteger)idx;
 - (void)refreshColorEditorCard;
 - (void)refreshColorMenu;
+- (void)recaptureColorMenuShot;
 - (void)captureTemplateInRect:(CGRect)r forAction:(ACAction *)a index:(NSInteger)idx;
 - (void)reopenEditorForAction:(ACAction *)a index:(NSInteger)idx host:(UIWindow *)host;
 - (void)testRecognitionForAction:(ACAction *)a index:(NSInteger)idx
@@ -866,7 +869,7 @@ static UIView *ACAccessoryView(void) {
         [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
             tf.borderStyle = UITextBorderStyleNone;
             tf.backgroundColor = [UIColor clearColor];
-            tf.placeholder = nil;                 // 框内不再出现说明性文字
+            tf.placeholder = ([p[0] hasPrefix:@"动作描述"]) ? @"输入动作描述" : nil;
             tf.text = p[1];
             tf.textColor = ACInk;                 // 白框内写死深色字
             tf.font = [UIFont systemFontOfSize:13];
@@ -1398,7 +1401,7 @@ static UIImage *ACCrosshairImage(void) {
     return img;
 }
 
-static const CGFloat kACColorCell = 18.0;   // 放大镜每物理像素 18pt
+static const CGFloat kACColorCell = 14.0;   // 放大镜每物理像素 14pt（13×13=182pt，贴近原版比例且不与按钮重叠）
 static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
 
 - (UIColor *)acColorFromRGB:(uint32_t)rgb {
@@ -1412,7 +1415,8 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
     CGFloat cw = 250, ch = 386;
     UIWindow *w = [[UIWindow alloc] initWithFrame:b];
     w.windowLevel = UIWindowLevelAlert + 60;
-    w.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.35];
+    // 不整体压暗：否则准星下肉眼看到的颜色比取到的颜色暗 35%，与预览色块/#HEX 对不上（对齐原版明亮背景）
+    w.backgroundColor = [UIColor clearColor];
     w.rootViewController = [[UIViewController alloc] init];
     w.hidden = NO;
     w.accessibilityIdentifier = @"LBB5_AC_WINDOW";
@@ -1432,7 +1436,7 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
 
     // 可拖动十字准星：50×50 红框 + 蓝圈十字，拖到要取色的区域
     UIView *cross = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 50, 50)];
-    cross.backgroundColor = [[UIColor whiteColor] colorWithAlphaComponent:0.12];
+    cross.backgroundColor = [UIColor clearColor];   // 准星内部保持透明，不污染目标像素颜色
     cross.layer.borderColor = [UIColor colorWithRed:0.98 green:0.30 blue:0.22 alpha:1].CGColor;
     cross.layer.borderWidth = 3;
     cross.layer.cornerRadius = 3;
@@ -1483,10 +1487,17 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
     _colorMenuGrid.userInteractionEnabled = YES;
     [card addSubview:_colorMenuGrid];
 
+    // 中心标记：小方框（白框 + 黑色外阴影），深浅底色上都看得清，贴近原版
+    CGFloat mark = 8.0;
+    CGFloat markOrigin = kACColorCell * kACColorHalf + (kACColorCell - mark) / 2;
     _colorMenuCursor = [[UIView alloc] initWithFrame:
-        CGRectMake(kACColorCell * kACColorHalf, kACColorCell * kACColorHalf, kACColorCell, kACColorCell)];
-    _colorMenuCursor.layer.borderWidth = 2;
+        CGRectMake(markOrigin, markOrigin, mark, mark)];
+    _colorMenuCursor.layer.borderWidth = 1.5;
     _colorMenuCursor.layer.borderColor = [UIColor whiteColor].CGColor;
+    _colorMenuCursor.layer.shadowColor = [UIColor blackColor].CGColor;
+    _colorMenuCursor.layer.shadowOpacity = 0.9;
+    _colorMenuCursor.layer.shadowRadius = 1;
+    _colorMenuCursor.layer.shadowOffset = CGSizeZero;
     _colorMenuCursor.userInteractionEnabled = NO;
     [_colorMenuGrid addSubview:_colorMenuCursor];
 
@@ -1498,7 +1509,7 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
     NSArray<NSString *> *arrows = @[@"↑", @"↓", @"←", @"→"];
     for (NSInteger i = 0; i < 4; i++) {
         UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
-        btn.frame = CGRectMake(20 + i * 54, 112 + gs + 8, 44, 26);
+        btn.frame = CGRectMake(20 + i * 54, 112 + gs + 6, 44, 26);
         [btn setTitle:arrows[i] forState:UIControlStateNormal];
         [btn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         btn.backgroundColor = [UIColor colorWithWhite:0.32 alpha:1];
@@ -1563,6 +1574,15 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
     _colorMenuGrid.image = zoom;
 }
 
+// 宿主界面随时可能弹窗/刷新：只靠打开取色菜单时截的一张图，准星移到新弹窗上会读到旧壁纸颜色。
+// 拖动/微调时重截实时屏幕（取色窗带 LBB5_AC_WINDOW 标记，screenshot 会自动跳过），保证预览色与准星下颜色一致。
+- (void)recaptureColorMenuShot {
+    UIImage *shot = [[ACRecognition shared] screenshot];
+    if (shot) _colorMenuShot = shot;
+    _colorLastCaptureTime = CFAbsoluteTimeGetCurrent();
+    [self refreshColorMenu];
+}
+
 - (void)colorCrosshairPanned:(UIPanGestureRecognizer *)g {
     CGPoint t = [g translationInView:_colorPickWindow];
     CGPoint p = _colorMenuPoint;
@@ -1571,7 +1591,9 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
     _colorMenuPoint = CGPointMake(MIN(MAX(p.x, 0), b.size.width),
                                   MIN(MAX(p.y, 0), b.size.height));
     [g setTranslation:CGPointZero inView:_colorPickWindow];
-    [self refreshColorMenu];
+    BOOL ended = (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled);
+    if (ended || CFAbsoluteTimeGetCurrent() - _colorLastCaptureTime >= 0.06) [self recaptureColorMenuShot];
+    else [self refreshColorMenu];
 }
 
 - (void)colorMenuGridPanned:(UIPanGestureRecognizer *)g {
@@ -1584,7 +1606,9 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
     CGRect b = [UIScreen mainScreen].bounds;
     _colorMenuPoint = CGPointMake(MIN(MAX(cx / scale, 0), b.size.width),
                                   MIN(MAX(cy / scale, 0), b.size.height));
-    [self refreshColorMenu];
+    BOOL ended = (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled);
+    if (ended || CFAbsoluteTimeGetCurrent() - _colorLastCaptureTime >= 0.06) [self recaptureColorMenuShot];
+    else [self refreshColorMenu];
 }
 
 - (void)colorNudgePressed:(UILongPressGestureRecognizer *)g {
@@ -1617,7 +1641,7 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
     CGRect b = [UIScreen mainScreen].bounds;
     _colorMenuPoint = CGPointMake(MIN(MAX(p.x, 0), b.size.width),
                                   MIN(MAX(p.y, 0), b.size.height));
-    [self refreshColorMenu];
+    [self recaptureColorMenuShot];
 }
 
 - (void)cleanupColorMenu {
@@ -1646,6 +1670,7 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
     ACAction *a = _colorMenuAction;
     NSInteger idx = _colorMenuIndex;
     BOOL fromEditor = _colorMenuFromEditor;
+    [self recaptureColorMenuShot];   // 确认瞬间再截一次，写入的颜色与当前屏幕一致
     uint32_t rgb = _colorMenuShot ? [[ACRecognition shared] rgbAtPoint:_colorMenuPoint image:_colorMenuShot] : 0;
     CGPoint p = _colorMenuPoint;
     [a.colorPoints addObject:[NSValue valueWithCGPoint:p]];
@@ -1973,7 +1998,7 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
             handler:^(UIAlertAction *t) {
                 ACAction *a = [[ACAction alloc] init];
                 a.type = (ACActionType)[types[name] integerValue];
-                a.note = name;
+                a.note = @"";   // 描述留空，列表/日志自动回退为动作类型名；在完整编辑器里可填自定义描述
                 if (a.type == ACActionTypeTap) {
                     a.x = [UIScreen mainScreen].bounds.size.width / 2;
                     a.y = [UIScreen mainScreen].bounds.size.height / 2;
@@ -2133,6 +2158,8 @@ static NSArray *ACColorsFromString(NSString *s) {
         add(@"等待超时(毫秒，0=用全局)", [NSString stringWithFormat:@"%ld", (long)a.timeoutMs]);
     }
     NSInteger gen = hasTimeout ? 3 : 2;
+    // 动作描述作为最后一个字段（不动前面字段下标）：显示在动作列表与执行日志，便于给每一步命名
+    add(@"动作描述", a.note ?: @"");
 
     [self runEditor:head fields:fields
         onSave:^(NSArray<NSString *> *vals) {
@@ -2143,7 +2170,7 @@ static NSArray *ACColorsFromString(NSString *s) {
             void (^commitFields)(void) = ^{
                 NSMutableArray<NSString *> *vals = [NSMutableArray array];
                 for (UITextField *tf in ac.textFields) [vals addObject:tf.text ?: @""];
-                if ((NSInteger)vals.count >= spec + gen) {
+                if ((NSInteger)vals.count >= spec + gen + 1) {
                     [weak applyEditFields:vals toAction:a specCount:spec];
                     [[ACConfig shared] saveCurrentIfNeeded];
                 }
@@ -2387,7 +2414,7 @@ static NSArray *ACColorsFromString(NSString *s) {
                        a.type == ACActionTypeFindImage ||
                        a.type == ACActionTypeFindColor);
     NSInteger gen = hasTimeout ? 3 : 2;
-    if ((NSInteger)v.count < n + gen) return;
+    if ((NSInteger)v.count < n + gen + 1) return;
     NSString *(^s)(NSInteger) = ^NSString *(NSInteger i) { return i < (NSInteger)v.count ? v[i] : @""; };
     switch (a.type) {
         case ACActionTypeTap:
@@ -2455,6 +2482,8 @@ static NSArray *ACColorsFromString(NSString *s) {
         NSInteger tmo = (NSInteger)[s(n + 2) integerValue];
         a.timeoutMs = (tmo <= 0) ? 0 : MIN(120000, MAX(200, tmo));
     }
+    // 动作描述（留空则列表/日志自动回退为动作类型名）
+    a.note = [s(n + gen) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
 }
 
 #pragma mark - 识图 / 识色测试（手机上直接看结果，不用电脑）
