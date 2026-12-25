@@ -1430,19 +1430,19 @@ static UIView *ACAccessoryView(void) {
     });
 }
 
-// 蓝色圆圈十字准星，外框红框表示当前选中（对齐原版截图，代码绘制不依赖图片资源）
+// 蓝色圆圈十字准星（v21：去红框、外圆加大、线条收细，代码绘制不依赖图片资源）
 static UIImage *ACCrosshairImage(void) {
     static UIImage *img = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        CGSize s = CGSizeMake(34, 34);
+        CGSize s = CGSizeMake(44, 44);
         UIGraphicsBeginImageContextWithOptions(s, NO, 0);
         CGContextRef c = UIGraphicsGetCurrentContext();
         [[UIColor colorWithRed:0.18 green:0.72 blue:0.95 alpha:1] setStroke];
-        CGContextSetLineWidth(c, 2.4);
-        CGContextStrokeEllipseInRect(c, CGRectMake(3, 3, 28, 28));
-        CGContextMoveToPoint(c, 17, 7);  CGContextAddLineToPoint(c, 17, 27);
-        CGContextMoveToPoint(c, 7, 17);  CGContextAddLineToPoint(c, 27, 17);
+        CGContextSetLineWidth(c, 1.4);
+        CGContextStrokeEllipseInRect(c, CGRectMake(2, 2, 40, 40));
+        CGContextMoveToPoint(c, 22, 9);  CGContextAddLineToPoint(c, 22, 35);
+        CGContextMoveToPoint(c, 9, 22);  CGContextAddLineToPoint(c, 35, 22);
         CGContextStrokePath(c);
         img = UIGraphicsGetImageFromCurrentImageContext();
         UIGraphicsEndImageContext();
@@ -1483,14 +1483,11 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
     card.clipsToBounds = YES;
     [w addSubview:card];
 
-    // 可拖动十字准星：50×50 红框 + 蓝圈十字，拖到要取色的区域
-    UIView *cross = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 50, 50)];
+    // 可拖动十字准星：v21 去掉外围红色标记窗，仅保留放大的细线蓝圈十字；60×60 透明触摸区中心对齐
+    UIView *cross = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 60, 60)];
     cross.backgroundColor = [UIColor clearColor];   // 准星内部保持透明，不污染目标像素颜色
-    cross.layer.borderColor = [UIColor colorWithRed:0.98 green:0.30 blue:0.22 alpha:1].CGColor;
-    cross.layer.borderWidth = 3;
-    cross.layer.cornerRadius = 3;
     UIImageView *crossIcon = [[UIImageView alloc] initWithImage:ACCrosshairImage()];
-    crossIcon.frame = CGRectMake(8, 8, 34, 34);
+    crossIcon.frame = CGRectMake(8, 8, 44, 44);
     [cross addSubview:crossIcon];
     UIPanGestureRecognizer *crossPan = [[UIPanGestureRecognizer alloc]
         initWithTarget:self action:@selector(colorCrosshairPanned:)];
