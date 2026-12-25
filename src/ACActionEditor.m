@@ -25,25 +25,25 @@ static double ACSim(double v, double def) {
 // 输入框左侧固定标签：有值时 placeholder 会消失，必须给每个框一个看得懂的名字
 static NSString *ACShortLabel(NSString *label) {
     if ([label hasPrefix:@"要识别的文字"])        return @"要找的文字";
-    if ([label hasPrefix:@"命中后点击"])          return @"认到就点";
+    if ([label hasPrefix:@"识别成功后点击"])      return @"成功后点击";
     if ([label hasPrefix:@"精确模式"])            return @"中文精确";
-    if ([label hasPrefix:@"相似度"])              return @"置信度";
+    if ([label hasPrefix:@"相似度"])              return @"相似度";
     if ([label hasPrefix:@"执行次数"])            return @"执行次数";
     if ([label hasPrefix:@"每次动作等待"])        return @"间隔ms";
     if ([label hasPrefix:@"坐标X"])               return @"X";
     if ([label hasPrefix:@"坐标Y"])               return @"Y";
-    if ([label hasPrefix:@"按下时长"])            return @"时长ms";
+    if ([label hasPrefix:@"按下时长"])            return @"点击按下时长";
     if ([label hasPrefix:@"双击间隔"])            return @"双击间隔";
     if ([label hasPrefix:@"滑动起点X"])           return @"起X";
     if ([label hasPrefix:@"滑动起点Y"])           return @"起Y";
     if ([label hasPrefix:@"滑动终点X"])           return @"终X";
     if ([label hasPrefix:@"滑动终点Y"])           return @"终Y";
     if ([label hasPrefix:@"滑动步数"])            return @"步数";
-    if ([label hasPrefix:@"滑动时间"])            return @"时长ms";
+    if ([label hasPrefix:@"滑动时间"])            return @"滑动时长";
     if ([label hasPrefix:@"等待时长"])            return @"等待ms";
     if ([label hasPrefix:@"识色坐标"])            return @"坐标点";
     if ([label hasPrefix:@"目标颜色"])            return @"颜色值";
-    if ([label hasPrefix:@"识别区域"])            return @"区域";
+    if ([label hasPrefix:@"识别区域"])            return @"识图区域";
     if ([label hasPrefix:@"回放倍数"])            return @"倍数";
     if ([label hasPrefix:@"停止范围"])            return @"停止范围";
     if ([label hasPrefix:@"动作描述"])            return @"描述";
@@ -855,6 +855,12 @@ static UIView *ACAccessoryView(void) {
     }
 }
 
+- (void)toggleSuccessClick:(UITapGestureRecognizer *)g {
+    UITextField *tf = (UITextField *)g.view;
+    if (![tf isKindOfClass:[UITextField class]]) return;
+    tf.text = [tf.text isEqualToString:@"点击"] ? @"不点击" : @"点击";
+}
+
 - (void)runEditor:(NSString *)title
            fields:(NSArray *)pairs
            onSave:(void (^)(NSArray<NSString *> *vals))onSave
@@ -894,6 +900,22 @@ static UIView *ACAccessoryView(void) {
             [holder addSubview:tag];
             tf.leftView = holder;
             tf.leftViewMode = UITextFieldViewModeAlways;
+            // 「识别成功后点击」做成点击/不点击两态切换，不用手输 1/0
+            if ([p[0] hasPrefix:@"识别成功后点击"]) {
+                tf.enabled = NO;
+                tf.userInteractionEnabled = YES;
+                tf.textAlignment = NSTextAlignmentCenter;
+                UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
+                    initWithTarget:self action:@selector(toggleSuccessClick:)];
+                [tf addGestureRecognizer:tap];
+                UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 34, 28)];
+                hint.text = @"⇄切换";
+                hint.font = [UIFont systemFontOfSize:10];
+                hint.textColor = [UIColor colorWithWhite:0.45 alpha:1];
+                hint.textAlignment = NSTextAlignmentRight;
+                tf.rightView = hint;
+                tf.rightViewMode = UITextFieldViewModeAlways;
+            }
         }];
     }
     [ac addAction:[ACCompactAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault
@@ -1376,7 +1398,7 @@ static UIView *ACAccessoryView(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         ACRecognition *r = [ACRecognition shared];
-        _colorMenuShot = [r screenshot];
+        _colorMenuShot = [r freshScreenshot];
         [weak buildColorMenu];
     });
 }
@@ -1577,7 +1599,7 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
 // 宿主界面随时可能弹窗/刷新：只靠打开取色菜单时截的一张图，准星移到新弹窗上会读到旧壁纸颜色。
 // 拖动/微调时重截实时屏幕（取色窗带 LBB5_AC_WINDOW 标记，screenshot 会自动跳过），保证预览色与准星下颜色一致。
 - (void)recaptureColorMenuShot {
-    UIImage *shot = [[ACRecognition shared] screenshot];
+    UIImage *shot = [[ACRecognition shared] freshScreenshot];
     if (shot) _colorMenuShot = shot;
     _colorLastCaptureTime = CFAbsoluteTimeGetCurrent();
     [self refreshColorMenu];
@@ -1594,6 +1616,17 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
     BOOL ended = (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled);
     if (ended || CFAbsoluteTimeGetCurrent() - _colorLastCaptureTime >= 0.06) [self recaptureColorMenuShot];
     else [self refreshColorMenu];
+    // 松手后宿主动画可能再 settling 一帧，80ms 后补一次实时重截（菜单已关或换动作则作废）
+    if (ended) {
+        ACAction *act = _colorMenuAction;
+        __weak typeof(self) weak = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.08 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            __strong typeof(weak) strong = weak;
+            if (!strong || !strong->_colorMenuCard || strong->_colorMenuAction != act) return;
+            [strong recaptureColorMenuShot];
+        });
+    }
 }
 
 - (void)colorMenuGridPanned:(UIPanGestureRecognizer *)g {
@@ -2005,7 +2038,7 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
                     a.hasCoordinate = YES;
                 }
                 // 识别类动作给一套开箱即用的默认值：
-                // 认到就点、阈值别太高（0.85 的 NCC 在真实屏幕上几乎永远达不到）、中文走精确档
+                // 识别成功后点击、阈值别太高（0.85 的 NCC 在真实屏幕上几乎永远达不到）、中文走精确档
                 if (a.type == ACActionTypeFindText || a.type == ACActionTypeFindImage ||
                     a.type == ACActionTypeFindColor) {
                     a.clickTargetOnSuccess = YES;
@@ -2122,7 +2155,7 @@ static NSArray *ACColorsFromString(NSString *s) {
             break;
         case ACActionTypeFindText:
             add(@"要识别的文字(逗号分隔)", [a.texts componentsJoinedByString:@","]);
-            add(@"命中后点击(1=是 0=否)", a.clickTargetOnSuccess ? @"1" : @"0");
+            add(@"识别成功后点击(点击/不点击)", a.clickTargetOnSuccess ? @"点击" : @"不点击");
             add(@"精确模式(1=精确 0=快速)", a.preciseText ? @"1" : @"0");
             add(@"相似度(0~1)", [NSString stringWithFormat:@"%.2f", a.similarity]);
             add(@"识别区域(x,y,w,h;...)", ACRectsToString(a.regions));
@@ -2131,12 +2164,12 @@ static NSArray *ACColorsFromString(NSString *s) {
             add(@"识色坐标(x,y;x,y)", ACPointsToString(a.colorPoints));
             add(@"目标颜色(十六进制,逗号分隔)", ACColorsToString(a.colorValues));
             add(@"相似度(0~1)", [NSString stringWithFormat:@"%.2f", a.similarity]);
-            add(@"命中后点击(1=是 0=否)", a.clickTargetOnSuccess ? @"1" : @"0");
+            add(@"识别成功后点击(点击/不点击)", a.clickTargetOnSuccess ? @"点击" : @"不点击");
             break;
         case ACActionTypeFindImage:
             add(@"识别区域(x,y,w,h;...)", ACRectsToString(a.regions));
             add(@"相似度(0~1)", [NSString stringWithFormat:@"%.2f", a.similarity]);
-            add(@"命中后点击(1=是 0=否)", a.clickTargetOnSuccess ? @"1" : @"0");
+            add(@"识别成功后点击(点击/不点击)", a.clickTargetOnSuccess ? @"点击" : @"不点击");
             break;
         case ACActionTypeRecord:
             add(@"回放倍数(1=原速)", [NSString stringWithFormat:@"%.2f", a.playbackSpeed]);
@@ -2409,6 +2442,11 @@ static NSArray *ACColorsFromString(NSString *s) {
         }];
 }
 
+static BOOL ACOnSuccessFromString(NSString *s) {
+    NSString *t = [s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    return ([t isEqualToString:@"点击"] || [t isEqualToString:@"1"] || [t isEqualToString:@"是"]);
+}
+
 - (void)applyEditFields:(NSArray<NSString *> *)v toAction:(ACAction *)a specCount:(NSInteger)n {
     BOOL hasTimeout = (a.type == ACActionTypeFindText ||
                        a.type == ACActionTypeFindImage ||
@@ -2448,7 +2486,7 @@ static NSArray *ACColorsFromString(NSString *s) {
                 if (x.length) [ts addObject:x];
             }
             if (ts.count) a.texts = ts;
-            a.clickTargetOnSuccess = [s(1) integerValue] != 0;
+            a.clickTargetOnSuccess = ACOnSuccessFromString(s(1));
             a.preciseText = [s(2) integerValue] != 0;
             // 识字这里是最低识别置信度；与加载/执行层统一封顶 0.50（默认 0.30）
             double cv = [s(3) doubleValue];
@@ -2461,12 +2499,12 @@ static NSArray *ACColorsFromString(NSString *s) {
             a.colorPoints = [ACPointsFromString(s(0)) mutableCopy];
             a.colorValues = [ACColorsFromString(s(1)) mutableCopy];
             a.similarity = ACSim([s(2) doubleValue], 0.75);
-            a.clickTargetOnSuccess = [s(3) integerValue] != 0;
+            a.clickTargetOnSuccess = ACOnSuccessFromString(s(3));
             break;
         case ACActionTypeFindImage:
             a.regions = [ACRectsFromString(s(0)) mutableCopy];
             a.similarity = ACSim([s(1) doubleValue], 0.75);
-            a.clickTargetOnSuccess = [s(2) integerValue] != 0;
+            a.clickTargetOnSuccess = ACOnSuccessFromString(s(2));
             break;
         case ACActionTypeRecord:
             a.playbackSpeed = [s(0) doubleValue] ?: 1.0;

@@ -31,6 +31,8 @@
 @property (nonatomic, strong) UIImage *lastBinaryImage;
 
 - (UIImage *)screenshot;
+// 取色专用：强制视图层级先刷新（afterScreenUpdates:YES），避免 afterScreenUpdates:NO 拿到旧帧
+- (UIImage *)freshScreenshot;
 - (UIColor *)colorAtPoint:(CGPoint)point image:(UIImage *)image;
 - (uint32_t)rgbAtPoint:(CGPoint)point image:(UIImage *)image;
 

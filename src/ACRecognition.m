@@ -241,9 +241,16 @@ static BOOL ACOCRIsCancelled(int64_t ocrID) {
 
 // UIKit 截图必须在主线程；执行器是后台串行队列，所以这里同步切回主线程
 - (UIImage *)screenshot {
-    if ([NSThread isMainThread]) return [self screenshotOnMain];
+    if ([NSThread isMainThread]) return [self screenshotOnMain:NO];
     __block UIImage *result = nil;
-    dispatch_sync(dispatch_get_main_queue(), ^{ result = [self screenshotOnMain]; });
+    dispatch_sync(dispatch_get_main_queue(), ^{ result = [self screenshotOnMain:NO]; });
+    return result;
+}
+
+- (UIImage *)freshScreenshot {
+    if ([NSThread isMainThread]) return [self screenshotOnMain:YES];
+    __block UIImage *result = nil;
+    dispatch_sync(dispatch_get_main_queue(), ^{ result = [self screenshotOnMain:YES]; });
     return result;
 }
 
@@ -285,7 +292,7 @@ static BOOL ACCaptureLooksFlat(UIImage *img) {
     return (v < 4.0);   // 方差极小 = 全黑/全白/纯色
 }
 
-- (UIImage *)screenshotOnMain {
+- (UIImage *)screenshotOnMain:(BOOL)fresh {
     if (self.beforeCapture) self.beforeCapture();
     CGRect bounds = [UIScreen mainScreen].bounds;
 
@@ -319,7 +326,7 @@ static BOOL ACCaptureLooksFlat(UIImage *img) {
             CGContextSaveGState(c);
             CGContextTranslateCTM(c, w.frame.origin.x, w.frame.origin.y);
             if (viaLayer) [w.layer renderInContext:c];
-            else [w drawViewHierarchyInRect:w.bounds afterScreenUpdates:NO];
+            else [w drawViewHierarchyInRect:w.bounds afterScreenUpdates:fresh];
             CGContextRestoreGState(c);
             drawnWindows++;
         }
