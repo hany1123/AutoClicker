@@ -292,7 +292,8 @@ static ACCompactAlert *gACPresentedCompactAlert = nil;   // 展示期间强引�
         btn.backgroundColor = btn.normalBackgroundColor;
         btn.tag = (NSInteger)[self.actions indexOfObject:act];
         __weak typeof(self) weakSelf = self;
-        btn.tapBlock = ^{ [weakSelf compactActionTapped:btn]; };
+        __weak typeof(btn) weakBtn = btn;
+        btn.tapBlock = ^{ [weakSelf compactActionTapped:weakBtn]; };
         [scroll addSubview:btn];
         y += btnRow;
         UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(10, y - 2, cw - 20, 0.5)];
