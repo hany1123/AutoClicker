@@ -54,6 +54,102 @@ static NSString *ACShortLabel(NSString *label) {
 #pragma mark - 紧凑编辑弹窗（v15：13pt 字 / 30pt 行高，替代系统 UIAlertController 的超长按钮列表）
 // 系统 UIAlertController 按钮行高固定 44pt、字号 17pt，识别类动作 10+ 按钮会把弹窗撑满屏，
 // 且长列表偶发下方按钮文字延迟绘制（需滚动才出现）。这里用自绘紧凑面板彻底消除。
+
+#define kACEditorBoxTag     77101
+#define kACSuccessToggleTag 77102
+#define kACSuccessSegNoTag  77103
+#define kACSuccessSegYesTag 77104
+
+// 自定义按钮：UIButtonTypeSystem 在 iOS15+ 点击时会画一个悬浮的小圆角高亮块，
+// 与整行按钮风格不统一（「取消」尤其明显）；Custom 类型 + 整行背景高亮才干净。
+@interface ACBlockButton : UIButton
+@property (nonatomic, copy) void (^tapBlock)(void);
+@property (nonatomic, strong) UIColor *normalBackgroundColor;
+@property (nonatomic, strong) UIColor *highlightBackgroundColor;
+@end
+@implementation ACBlockButton
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        [self addTarget:self action:@selector(acBlockTapped) forControlEvents:UIControlEventTouchUpInside];
+        [self addTarget:self action:@selector(acBlockDown) forControlEvents:UIControlEventTouchDown];
+        [self addTarget:self action:@selector(acBlockUp)
+                forControlEvents:UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+    }
+    return self;
+}
+- (void)acBlockTapped {
+    [self acBlockUp];
+    if (self.tapBlock) self.tapBlock();
+}
+- (void)acBlockDown {
+    if (self.highlightBackgroundColor) self.backgroundColor = self.highlightBackgroundColor;
+}
+- (void)acBlockUp {
+    if (self.normalBackgroundColor) self.backgroundColor = self.normalBackgroundColor;
+}
+@end
+
+// 「不点击 / 点击」分段开关：必须放在 UITextField 之外（禁用态 UIControl 会吞掉子视图触摸）。
+// 自身持有 textField 弱引用并同步其 text，隐藏 tf 文本避免重复显示。
+@interface ACSuccessSegmentView : UIView
+@property (nonatomic, weak) UITextField *textField;
+@property (nonatomic, copy) NSString *value;
+- (instancetype)initWithValue:(NSString *)value;
+- (void)setValue:(NSString *)value;
+@end
+@implementation ACSuccessSegmentView
+- (instancetype)initWithValue:(NSString *)value {
+    if ((self = [super initWithFrame:CGRectMake(0, 0, 140, 26)])) {
+        self.tag = kACSuccessToggleTag;
+        self.backgroundColor = [UIColor colorWithWhite:0.18 alpha:1];
+        self.layer.cornerRadius = 5;
+        self.layer.borderColor = [UIColor colorWithWhite:0.34 alpha:1].CGColor;
+        self.layer.borderWidth = 0.5;
+        self.clipsToBounds = YES;
+        self.userInteractionEnabled = YES;
+        UIButton *no = [ACBlockButton buttonWithType:UIButtonTypeCustom];
+        no.tag = kACSuccessSegNoTag;
+        [no setTitle:@"不点击" forState:UIControlStateNormal];
+        no.titleLabel.font = [UIFont systemFontOfSize:13];
+        no.accessibilityIdentifier = @"LBB5_AC_SUCCESS_NO";
+        __weak typeof(self) weak = self;
+        no.tapBlock = ^{ [weak setValue:@"不点击"]; };
+        [self addSubview:no];
+        UIButton *yes = [ACBlockButton buttonWithType:UIButtonTypeCustom];
+        yes.tag = kACSuccessSegYesTag;
+        [yes setTitle:@"点击" forState:UIControlStateNormal];
+        yes.titleLabel.font = [UIFont systemFontOfSize:13];
+        yes.accessibilityIdentifier = @"LBB5_AC_SUCCESS_YES";
+        yes.tapBlock = ^{ [weak setValue:@"点击"]; };
+        [self addSubview:yes];
+        [self setValue:value];
+    }
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = CGRectGetWidth(self.bounds), h = CGRectGetHeight(self.bounds);
+    UIButton *no  = [self viewWithTag:kACSuccessSegNoTag];
+    UIButton *yes = [self viewWithTag:kACSuccessSegYesTag];
+    CGFloat half = (w - 2.0) / 2.0;
+    no.frame  = CGRectMake(1.0, 1.0, half, h - 2.0);
+    yes.frame = CGRectMake(1.0 + half, 1.0, half, h - 2.0);
+}
+- (void)setValue:(NSString *)value {
+    _value = [value isEqualToString:@"点击"] ? @"点击" : @"不点击";
+    UIButton *no  = [self viewWithTag:kACSuccessSegNoTag];
+    UIButton *yes = [self viewWithTag:kACSuccessSegYesTag];
+    BOOL on = [_value isEqualToString:@"点击"];
+    no.backgroundColor  = on ? [UIColor clearColor] : [UIColor colorWithWhite:0.86 alpha:1];
+    yes.backgroundColor = on ? [UIColor colorWithWhite:0.86 alpha:1] : [UIColor clearColor];
+    [no setTitleColor:on ? [UIColor whiteColor] : ACInk forState:UIControlStateNormal];
+    [yes setTitleColor:on ? ACInk : [UIColor whiteColor] forState:UIControlStateNormal];
+    no.titleLabel.font  = on ? [UIFont systemFontOfSize:13] : [UIFont boldSystemFontOfSize:13];
+    yes.titleLabel.font = on ? [UIFont boldSystemFontOfSize:13] : [UIFont systemFontOfSize:13];
+    self.textField.text = _value;   // 同步唯一数据源，保存链路零改动
+}
+@end
+
 @interface ACCompactAction : NSObject
 @property (nonatomic, copy) NSString *title;
 @property (nonatomic, assign) UIAlertActionStyle style;
@@ -76,6 +172,8 @@ static NSString *ACShortLabel(NSString *label) {
 @property (nonatomic, assign) CGFloat tagWidth;          // v19：按实际字段标签宽度动态计算
 @property (nonatomic, strong) NSMutableArray<UITextField *> *textFields;
 @property (nonatomic, strong) NSMutableArray<ACCompactAction *> *actions;
+@property (nonatomic, strong) ACSuccessSegmentView *successSegment;   // 叠在输入框之外，独立接收触摸
+@property (nonatomic, assign) NSInteger successSegmentIndex;
 + (instancetype)alertControllerWithTitle:(NSString *)title message:(NSString *)message
                           preferredStyle:(UIAlertControllerStyle)style;
 - (void)addTextFieldWithConfigurationHandler:(void (^)(UITextField *tf))handler;
@@ -178,7 +276,7 @@ static ACCompactAlert *gACPresentedCompactAlert = nil;   // 展示期间强引�
         y += fieldRow;
     }
     for (ACCompactAction *act in self.actions) {
-        UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+        ACBlockButton *btn = [ACBlockButton buttonWithType:UIButtonTypeCustom];
         btn.frame = CGRectMake(0, y, cw, btnRow - 2);
         [btn setTitle:act.title ?: @"" forState:UIControlStateNormal];
         btn.titleLabel.font = [UIFont systemFontOfSize:13];
@@ -189,9 +287,12 @@ static ACCompactAlert *gACPresentedCompactAlert = nil;   // 展示期间强引�
         else if (act.style == UIAlertActionStyleCancel)
             tc = [UIColor colorWithWhite:0.78 alpha:1];
         [btn setTitleColor:tc forState:UIControlStateNormal];
-        btn.backgroundColor = [UIColor clearColor];
-        [btn addTarget:self action:@selector(compactActionTapped:) forControlEvents:UIControlEventTouchUpInside];
+        btn.normalBackgroundColor = [UIColor clearColor];
+        btn.highlightBackgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+        btn.backgroundColor = btn.normalBackgroundColor;
         btn.tag = (NSInteger)[self.actions indexOfObject:act];
+        __weak typeof(self) weakSelf = self;
+        btn.tapBlock = ^{ [weakSelf compactActionTapped:btn]; };
         [scroll addSubview:btn];
         y += btnRow;
         UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(10, y - 2, cw - 20, 0.5)];
@@ -834,10 +935,6 @@ static UIView *ACAccessoryView(void) {
 // 视觉约定（对齐原版）：说明文字不进弹窗；字段名放在白框外的左侧标签，
 // 白框里只放真正要填写 / 已填写的值。
 #define kACTagW 80.0
-#define kACEditorBoxTag 77101
-#define kACSuccessToggleTag 77102
-#define kACSuccessSegNoTag  77103
-#define kACSuccessSegYesTag 77104
 
 // 白框必须等 UIAlertController 完成布局后再画。
 // v14 真机翻车原因：配置阶段 tf.bounds 还是 0，代码硬编码宽度 238，
@@ -859,11 +956,15 @@ static UIView *ACAccessoryView(void) {
         // 白框左缘比文字起点(tagW)再退 6pt，值不再紧贴框边；右缘仍留 4pt 余量
         CGFloat boxX = MAX(0.0, tagW - 6.0);
         CGRect boxRect = CGRectMake(boxX, 1, MAX(20.0, w - boxX - 4), MAX(10.0, h - 2));
-        UIView *toggle = [tf viewWithTag:kACSuccessToggleTag];
-        if (toggle) {
-            // 「不点击 / 点击」双开关铺满值区
-            toggle.frame = boxRect;
-            toggle.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        NSInteger idx = (NSInteger)[ac.textFields indexOfObject:tf];
+        if (ac.successSegment && idx == ac.successSegmentIndex) {
+            // v26：分段开关挂到 tf 的父视图（普通 UIView），绕开禁用态 UIControl 吞触摸；
+            // tf.text 用透明色隐藏，避免与开关文字重复显示。
+            UIView *sup = tf.superview;
+            if (!sup) continue;
+            if (ac.successSegment.superview != sup) [sup addSubview:ac.successSegment];
+            ac.successSegment.frame = [sup convertRect:boxRect fromView:tf];
+            ac.successSegment.autoresizingMask = UIViewAutoresizingFlexibleWidth;
             continue;
         }
         UIView *box = [[UIView alloc] initWithFrame:boxRect];
@@ -877,57 +978,6 @@ static UIView *ACAccessoryView(void) {
         box.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [tf insertSubview:box atIndex:0];
     }
-}
-
-// 「不点击 / 点击」双开关：选中项为浅色胶囊，未选中项为白字（对齐原版识色编辑风格）
-- (void)applySuccessSegment:(UIView *)seg selected:(NSString *)val {
-    UIButton *no  = [seg viewWithTag:kACSuccessSegNoTag];
-    UIButton *yes = [seg viewWithTag:kACSuccessSegYesTag];
-    BOOL on = [val isEqualToString:@"点击"];
-    no.backgroundColor  = on ? [UIColor clearColor] : [UIColor colorWithWhite:0.86 alpha:1];
-    yes.backgroundColor = on ? [UIColor colorWithWhite:0.86 alpha:1] : [UIColor clearColor];
-    [no setTitleColor:on ? [UIColor whiteColor] : ACInk forState:UIControlStateNormal];
-    [yes setTitleColor:on ? ACInk : [UIColor whiteColor] forState:UIControlStateNormal];
-    no.titleLabel.font  = on ? [UIFont systemFontOfSize:13] : [UIFont boldSystemFontOfSize:13];
-    yes.titleLabel.font = on ? [UIFont boldSystemFontOfSize:13] : [UIFont systemFontOfSize:13];
-}
-
-- (UIView *)buildSuccessSegmentWithValue:(NSString *)val {
-    UIView *seg = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 140, 26)];
-    seg.tag = kACSuccessToggleTag;
-    seg.backgroundColor = [UIColor colorWithWhite:0.18 alpha:1];
-    seg.layer.cornerRadius = 5;
-    seg.layer.borderColor = [UIColor colorWithWhite:0.34 alpha:1].CGColor;
-    seg.layer.borderWidth = 0.5;
-    seg.clipsToBounds = YES;
-    UIButton *no = [UIButton buttonWithType:UIButtonTypeCustom];
-    no.tag = kACSuccessSegNoTag;
-    no.frame = CGRectMake(1, 1, 69, 24);
-    no.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [no setTitle:@"不点击" forState:UIControlStateNormal];
-    [no addTarget:self action:@selector(successSegmentTapped:) forControlEvents:UIControlEventTouchUpInside];
-    no.accessibilityIdentifier = @"LBB5_AC_SUCCESS_NO";
-    [seg addSubview:no];
-    UIButton *yes = [UIButton buttonWithType:UIButtonTypeCustom];
-    yes.tag = kACSuccessSegYesTag;
-    yes.frame = CGRectMake(70, 1, 69, 24);
-    yes.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [yes setTitle:@"点击" forState:UIControlStateNormal];
-    [yes addTarget:self action:@selector(successSegmentTapped:) forControlEvents:UIControlEventTouchUpInside];
-    yes.accessibilityIdentifier = @"LBB5_AC_SUCCESS_YES";
-    [seg addSubview:yes];
-    [self applySuccessSegment:seg selected:val];
-    return seg;
-}
-
-// 真实 UIButton 分段点击：UITextField enabled=NO 时手势常被 UIKit 吞掉，必须用按钮接收点击
-- (void)successSegmentTapped:(UIButton *)btn {
-    UIView *seg = btn.superview;
-    UITextField *tf = (UITextField *)seg.superview;
-    if (![seg isKindOfClass:[UIView class]] || ![tf isKindOfClass:[UITextField class]]) return;
-    NSString *val = (btn.tag == kACSuccessSegYesTag) ? @"点击" : @"不点击";
-    tf.text = val;
-    [self applySuccessSegment:seg selected:val];
 }
 
 - (void)runEditor:(NSString *)title
@@ -985,9 +1035,12 @@ static UIView *ACAccessoryView(void) {
             // 「识图成功后」做成「不点击 / 点击」两个开关，值同步回 tf.text
             if ([p[0] hasPrefix:@"识图成功后"]) {
                 tf.enabled = NO;                  // 不弹键盘，值由分段开关同步回 tf.text
-                tf.textAlignment = NSTextAlignmentCenter;
-                UIView *seg = [self buildSuccessSegmentWithValue:p[1]];
-                [tf addSubview:seg];
+                tf.textColor = [UIColor clearColor];  // 关键：隐藏 tf 自身文字，杜绝与开关文字重复
+                tf.tintColor = [UIColor clearColor];
+                ACSuccessSegmentView *seg = [[ACSuccessSegmentView alloc] initWithValue:p[1]];
+                seg.textField = tf;
+                ac.successSegment = seg;
+                ac.successSegmentIndex = n;       // 挂到 tf.superview，applyEditorBoxes: 里定位
             }
         }];
     }
@@ -2530,6 +2583,8 @@ static NSArray *ACColorsFromString(NSString *s) {
     [self exportCurrentConfigInWindow:_host];
 }
 
+static ACCompactKeyWindow *gACExportWindow = nil;   // 展示期间强引用
+
 - (void)exportCurrentConfigInWindow:(UIWindow *)window {
     ACConfig *cfg = [ACConfig shared];
     [cfg saveCurrentIfNeeded];
@@ -2538,22 +2593,137 @@ static NSArray *ACColorsFromString(NSString *s) {
         [[ACFloatingPanel shared] flashToast:@"当前配置序列化失败"];
         return;
     }
-    ACCompactAlert *ex = [ACCompactAlert alertControllerWithTitle:@"导出当前配置"
-        message:@"包含动作列表、整体次数与每轮间隔"
-        preferredStyle:UIAlertControllerStyleAlert];
-    [ex addAction:[ACCompactAction actionWithTitle:@"复制配置 JSON 到剪贴板"
-        style:UIAlertActionStyleDefault handler:^(ACCompactAction *a) {
-            [UIPasteboard generalPasteboard].string = json;
-            [[ACFloatingPanel shared] flashToast:
-                [NSString stringWithFormat:@"当前配置 JSON 已复制（%lu 个动作）",
-                 (unsigned long)cfg.actions.count]];
-        }]];
-    [ex addAction:[ACCompactAction actionWithTitle:@"分享 / 存到文件"
-        style:UIAlertActionStyleDefault handler:^(ACCompactAction *a) {
-            [self shareCurrentConfigJSON:json inWindow:window];
-        }]];
-    [ex addAction:[ACCompactAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [ex presentFromWindow:window completion:nil];
+    if (gACExportWindow) { gACExportWindow.hidden = YES; gACExportWindow = nil; }
+
+    CGRect b = [UIScreen mainScreen].bounds;
+    ACCompactKeyWindow *w = [[ACCompactKeyWindow alloc] initWithFrame:b];
+    w.windowLevel = UIWindowLevelAlert + 80;
+    w.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.45];
+    w.rootViewController = [[UIViewController alloc] init];
+    w.rootViewController.view.backgroundColor = [UIColor clearColor];
+    w.accessibilityIdentifier = @"LBB5_AC_WINDOW";
+    if (@available(iOS 13.0, *)) {
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) { w.windowScene = (UIWindowScene *)scene; break; }
+        }
+    }
+    CGFloat cw = MIN(296.0, b.size.width - 44.0);
+    CGFloat ch = 262.0;
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake((b.size.width - cw) / 2,
+                                                            (b.size.height - ch) / 2, cw, ch)];
+    card.backgroundColor = [UIColor colorWithRed:0.145 green:0.160 blue:0.190 alpha:1];
+    card.layer.cornerRadius = 16;
+    card.layer.borderWidth = 0.5;
+    card.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.08].CGColor;
+    card.clipsToBounds = YES;
+    [w addSubview:card];
+    gACExportWindow = w;
+
+    void (^dismiss)(void (^)(void)) = ^(void (^done)(void)) {
+        w.hidden = YES;
+        if (gACExportWindow == w) gACExportWindow = nil;
+        if (done) done();
+    };
+
+    UIView *accent = [[UIView alloc] initWithFrame:CGRectMake(cw / 2 - 17, 12, 34, 3)];
+    accent.layer.cornerRadius = 1.5;
+    accent.backgroundColor = [UIColor colorWithRed:0.28 green:0.64 blue:0.98 alpha:1];
+    [card addSubview:accent];
+
+    UILabel *head = [[UILabel alloc] initWithFrame:CGRectMake(14, 22, cw - 28, 22)];
+    head.text = @"导出当前配置";
+    head.textColor = [UIColor whiteColor];
+    head.font = [UIFont boldSystemFontOfSize:16];
+    head.textAlignment = NSTextAlignmentCenter;
+    [card addSubview:head];
+
+    UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(14, 47, cw - 28, 16)];
+    NSString *loopDesc = cfg.overallRepeat > 0 ?
+        [NSString stringWithFormat:@"整体 %ld 轮", (long)cfg.overallRepeat] : @"无限循环";
+    sub.text = [NSString stringWithFormat:@"%lu 个动作 · %@ · 每轮 %ld ms",
+                (unsigned long)cfg.actions.count, loopDesc, (long)cfg.roundIntervalMs];
+    sub.textColor = [UIColor colorWithWhite:0.62 alpha:1];
+    sub.font = [UIFont systemFontOfSize:11];
+    sub.textAlignment = NSTextAlignmentCenter;
+    [card addSubview:sub];
+
+    UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(14, 72, cw - 28, 0.5)];
+    sep.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+    [card addSubview:sep];
+
+    UIColor *rowBg = [UIColor colorWithRed:0.19 green:0.215 blue:0.260 alpha:1];
+    UIColor *rowHi = [UIColor colorWithRed:0.25 green:0.285 blue:0.345 alpha:1];
+    UIColor *blue  = [UIColor colorWithRed:0.30 green:0.66 blue:0.98 alpha:1];
+    CGFloat rowX = 14, rowW = cw - 28;
+
+    ACBlockButton * (^makeRow)(CGFloat y, NSString *glyph, NSString *text, void (^action)(void)) =
+        ^ACBlockButton *(CGFloat y, NSString *glyph, NSString *text, void (^action)(void)) {
+        ACBlockButton *btn = [ACBlockButton buttonWithType:UIButtonTypeCustom];
+        btn.frame = CGRectMake(rowX, y, rowW, 46);
+        btn.normalBackgroundColor = rowBg;
+        btn.highlightBackgroundColor = rowHi;
+        btn.backgroundColor = rowBg;
+        btn.layer.cornerRadius = 10;
+        btn.clipsToBounds = YES;
+        btn.accessibilityIdentifier = text;
+
+        UIView *badge = [[UIView alloc] initWithFrame:CGRectMake(12, 11, 24, 24)];
+        badge.backgroundColor = [blue colorWithAlphaComponent:0.18];
+        badge.layer.cornerRadius = 6;
+        badge.userInteractionEnabled = NO;
+        UILabel *ic = [[UILabel alloc] initWithFrame:badge.bounds];
+        ic.text = glyph;
+        ic.textColor = blue;
+        ic.font = [UIFont boldSystemFontOfSize:13];
+        ic.textAlignment = NSTextAlignmentCenter;
+        [badge addSubview:ic];
+        [btn addSubview:badge];
+
+        UILabel *tt = [[UILabel alloc] initWithFrame:CGRectMake(44, 0, rowW - 68, 46)];
+        tt.text = text;
+        tt.textColor = [UIColor whiteColor];
+        tt.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
+        tt.userInteractionEnabled = NO;
+        [btn addSubview:tt];
+
+        UILabel *chev = [[UILabel alloc] initWithFrame:CGRectMake(rowW - 22, 0, 16, 46)];
+        chev.text = @"›";
+        chev.textColor = [UIColor colorWithWhite:0.55 alpha:1];
+        chev.font = [UIFont systemFontOfSize:18];
+        chev.textAlignment = NSTextAlignmentCenter;
+        chev.userInteractionEnabled = NO;
+        [btn addSubview:chev];
+
+        btn.tapBlock = ^{ dismiss(action); };
+        [card addSubview:btn];
+        return btn;
+    };
+
+    makeRow(84, @"⧉", @"复制配置 JSON 到剪贴板", ^{
+        [UIPasteboard generalPasteboard].string = json;
+        [[ACFloatingPanel shared] flashToast:
+            [NSString stringWithFormat:@"当前配置 JSON 已复制（%lu 个动作）",
+             (unsigned long)cfg.actions.count]];
+    });
+    makeRow(138, @"↗", @"分享 / 存到文件", ^{
+        [self shareCurrentConfigJSON:json inWindow:window];
+    });
+
+    ACBlockButton *cancel = [ACBlockButton buttonWithType:UIButtonTypeCustom];
+    cancel.frame = CGRectMake(rowX, 202, rowW, 40);
+    cancel.normalBackgroundColor = [UIColor colorWithRed:0.22 green:0.245 blue:0.290 alpha:1];
+    cancel.highlightBackgroundColor = [UIColor colorWithRed:0.28 green:0.310 blue:0.365 alpha:1];
+    cancel.backgroundColor = cancel.normalBackgroundColor;
+    cancel.layer.cornerRadius = 10;
+    cancel.clipsToBounds = YES;
+    [cancel setTitle:@"取消" forState:UIControlStateNormal];
+    [cancel setTitleColor:[UIColor colorWithWhite:0.84 alpha:1] forState:UIControlStateNormal];
+    cancel.titleLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
+    cancel.accessibilityIdentifier = @"LBB5_AC_EXPORT_CANCEL";
+    cancel.tapBlock = ^{ dismiss(nil); };
+    [card addSubview:cancel];
+
+    [w makeKeyAndVisible];
 }
 
 - (void)shareCurrentConfigJSON:(NSString *)json inWindow:(UIWindow *)window {

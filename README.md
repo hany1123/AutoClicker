@@ -2,7 +2,7 @@
 
 > 开源、免费、无广告的 iOS 进程内自动化辅助插件。支持动作编排、屏幕识别、容错跳过与随宿主启动自动执行。
 >
-> **当前正式版本：V1正式版**（内部构建号 `v25`，产物名 `AutoClicker_v25.dylib`）
+> **当前正式版本：V1正式版**（内部构建号 `v26`，产物名 `AutoClicker_v26.dylib`）
 
 ---
 
@@ -22,14 +22,14 @@
 
 ## 二、安装与注入
 
-本项目的交付物为裸 `arm64` `.dylib`（已去除第三方注入依赖，仅链接系统库，install name 为 `@rpath/AutoClicker_v25.dylib`）。
+本项目的交付物为裸 `arm64` `.dylib`（已去除第三方注入依赖，仅链接系统库，install name 为 `@rpath/AutoClicker_v26.dylib`）。
 
-1. 在 [Releases](https://github.com/hany1123/AutoClicker/releases/latest) 下载 `AutoClicker_v25.dylib`。
+1. 在 [Releases](https://github.com/hany1123/AutoClicker/releases/latest) 下载 `AutoClicker_v26.dylib`。
 2. 使用 TrollFools 等注入工具，将 dylib 注入目标 App 的 `Frameworks/` 目录；或直接使用附带 `.deb`。
 3. 重启目标 App，屏幕右侧出现白色悬浮球即注入成功；点击悬浮球 →「设置」进入配置面板。
 4. 升级时**必须重新注入新文件名对应的 dylib**，旧版本注入路径不会自动生效。
 
-> 提供两个功能变体用于排查：`AutoClicker_v25.dylib`（完整版）与 `AutoClicker_NoHooks_v25.dylib`（不挂钩 UIApplication / AVPlayer），另有 `AutoClicker_Probe_v25.dylib` 空探针。
+> 提供两个功能变体用于排查：`AutoClicker_v26.dylib`（完整版）与 `AutoClicker_NoHooks_v26.dylib`（不挂钩 UIApplication / AVPlayer），另有 `AutoClicker_Probe_v26.dylib` 空探针。
 
 ---
 
@@ -116,3 +116,4 @@ GitHub Actions 工作流 `.github/workflows/build.yml` 会自动编译完整版�
 |---|---|---|
 | V1正式版 | v24 | 正式命名「自动点击器」；按原版逆向修复取色/识色 Quartz y 翻转与放大网格错位；取色准星细线大圆去红框；长标签弹窗动态加宽；吸附、配置持久化、识别门控防盲点；免责声明、GitHub 自动更新与开源地址 |
 | V1正式版 | v25 | 识图成功后「不点击/点击」双开关；框选图案识别 / 框选识图区域；模板自动覆盖；精简编辑弹窗按钮；新增导出当前配置（复制 JSON / 存到文件） |
+| V1正式版 | v26 | 修复识图成功后分段开关点击无效与文字重复；重设导出当前配置面板样式，统一按钮高亮 |
