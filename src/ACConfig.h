@@ -88,6 +88,8 @@
 - (NSString *)pathForScript:(NSString *)name;
 
 // 自动保存 / 恢复当前配置（下次打开恢复）
+- (NSDictionary *)currentConfigDictionary;
+- (NSString *)currentConfigJSONString;   // 导出当前配置用（格式化 JSON）
 - (void)saveCurrentIfNeeded;
 - (void)restoreCurrentIfNeeded;
 - (void)reloadAllSettings;

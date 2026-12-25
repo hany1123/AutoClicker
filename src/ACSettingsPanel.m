@@ -418,6 +418,9 @@ static char kACFieldKey;
     [self buttonRow:@"保存当前配置（编辑已自动落盘）" action:^(UIView *v) {
         [[ACConfig shared] saveCurrentIfNeeded];
     }];
+    [self buttonRow:@"导出当前配置（复制 JSON / 存到文件）" action:^(UIView *v) {
+        [[ACActionEditor shared] exportCurrentConfigInWindow:_host];
+    }];
     [self switchRow:@"启动时恢复上次配置" on:c.autoSave changed:^(UIView *v) {
         [ACConfig shared].autoSave = [(UISwitch *)v isOn];
     }];

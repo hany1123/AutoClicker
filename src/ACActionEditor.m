@@ -25,7 +25,7 @@ static double ACSim(double v, double def) {
 // 输入框左侧固定标签：有值时 placeholder 会消失，必须给每个框一个看得懂的名字
 static NSString *ACShortLabel(NSString *label) {
     if ([label hasPrefix:@"要识别的文字"])        return @"要找的文字";
-    if ([label hasPrefix:@"识别成功后点击"])      return @"成功后点击";
+    if ([label hasPrefix:@"识图成功后"])          return @"识图成功后";
     if ([label hasPrefix:@"精确模式"])            return @"中文精确";
     if ([label hasPrefix:@"相似度"])              return @"相似度";
     if ([label hasPrefix:@"执行次数"])            return @"执行次数";
@@ -836,6 +836,8 @@ static UIView *ACAccessoryView(void) {
 #define kACTagW 80.0
 #define kACEditorBoxTag 77101
 #define kACSuccessToggleTag 77102
+#define kACSuccessSegNoTag  77103
+#define kACSuccessSegYesTag 77104
 
 // 白框必须等 UIAlertController 完成布局后再画。
 // v14 真机翻车原因：配置阶段 tf.bounds 还是 0，代码硬编码宽度 238，
@@ -857,9 +859,9 @@ static UIView *ACAccessoryView(void) {
         // 白框左缘比文字起点(tagW)再退 6pt，值不再紧贴框边；右缘仍留 4pt 余量
         CGFloat boxX = MAX(0.0, tagW - 6.0);
         CGRect boxRect = CGRectMake(boxX, 1, MAX(20.0, w - boxX - 4), MAX(10.0, h - 2));
-        UIButton *toggle = [tf viewWithTag:kACSuccessToggleTag];
-        if ([toggle isKindOfClass:[UIButton class]]) {
-            // 两态切换按钮本身就是白框，铺满值区，整块可点
+        UIView *toggle = [tf viewWithTag:kACSuccessToggleTag];
+        if (toggle) {
+            // 「不点击 / 点击」双开关铺满值区
             toggle.frame = boxRect;
             toggle.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
             continue;
@@ -877,19 +879,55 @@ static UIView *ACAccessoryView(void) {
     }
 }
 
-// 真实 UIButton 两态切换：UITextField enabled=NO 时手势常被 UIKit 吞掉，必须用按钮接收点击
-- (void)successClickToggleTapped:(UIButton *)btn {
-    UITextField *tf = (UITextField *)btn.superview;
-    if (![tf isKindOfClass:[UITextField class]]) return;
-    NSString *next = [tf.text isEqualToString:@"点击"] ? @"不点击" : @"点击";
-    tf.text = next;
-    [btn setTitle:[NSString stringWithFormat:@"%@  ⇄", next] forState:UIControlStateNormal];
-    btn.backgroundColor = [UIColor colorWithRed:0.86 green:0.94 blue:1.0 alpha:1];
-    __weak typeof(btn) weakBtn = btn;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        weakBtn.backgroundColor = [UIColor whiteColor];
-    });
+// 「不点击 / 点击」双开关：选中项为浅色胶囊，未选中项为白字（对齐原版识色编辑风格）
+- (void)applySuccessSegment:(UIView *)seg selected:(NSString *)val {
+    UIButton *no  = [seg viewWithTag:kACSuccessSegNoTag];
+    UIButton *yes = [seg viewWithTag:kACSuccessSegYesTag];
+    BOOL on = [val isEqualToString:@"点击"];
+    no.backgroundColor  = on ? [UIColor clearColor] : [UIColor colorWithWhite:0.86 alpha:1];
+    yes.backgroundColor = on ? [UIColor colorWithWhite:0.86 alpha:1] : [UIColor clearColor];
+    [no setTitleColor:on ? [UIColor whiteColor] : ACInk forState:UIControlStateNormal];
+    [yes setTitleColor:on ? ACInk : [UIColor whiteColor] forState:UIControlStateNormal];
+    no.titleLabel.font  = on ? [UIFont systemFontOfSize:13] : [UIFont boldSystemFontOfSize:13];
+    yes.titleLabel.font = on ? [UIFont boldSystemFontOfSize:13] : [UIFont systemFontOfSize:13];
+}
+
+- (UIView *)buildSuccessSegmentWithValue:(NSString *)val {
+    UIView *seg = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 140, 26)];
+    seg.tag = kACSuccessToggleTag;
+    seg.backgroundColor = [UIColor colorWithWhite:0.18 alpha:1];
+    seg.layer.cornerRadius = 5;
+    seg.layer.borderColor = [UIColor colorWithWhite:0.34 alpha:1].CGColor;
+    seg.layer.borderWidth = 0.5;
+    seg.clipsToBounds = YES;
+    UIButton *no = [UIButton buttonWithType:UIButtonTypeCustom];
+    no.tag = kACSuccessSegNoTag;
+    no.frame = CGRectMake(1, 1, 69, 24);
+    no.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [no setTitle:@"不点击" forState:UIControlStateNormal];
+    [no addTarget:self action:@selector(successSegmentTapped:) forControlEvents:UIControlEventTouchUpInside];
+    no.accessibilityIdentifier = @"LBB5_AC_SUCCESS_NO";
+    [seg addSubview:no];
+    UIButton *yes = [UIButton buttonWithType:UIButtonTypeCustom];
+    yes.tag = kACSuccessSegYesTag;
+    yes.frame = CGRectMake(70, 1, 69, 24);
+    yes.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [yes setTitle:@"点击" forState:UIControlStateNormal];
+    [yes addTarget:self action:@selector(successSegmentTapped:) forControlEvents:UIControlEventTouchUpInside];
+    yes.accessibilityIdentifier = @"LBB5_AC_SUCCESS_YES";
+    [seg addSubview:yes];
+    [self applySuccessSegment:seg selected:val];
+    return seg;
+}
+
+// 真实 UIButton 分段点击：UITextField enabled=NO 时手势常被 UIKit 吞掉，必须用按钮接收点击
+- (void)successSegmentTapped:(UIButton *)btn {
+    UIView *seg = btn.superview;
+    UITextField *tf = (UITextField *)seg.superview;
+    if (![seg isKindOfClass:[UIView class]] || ![tf isKindOfClass:[UITextField class]]) return;
+    NSString *val = (btn.tag == kACSuccessSegYesTag) ? @"点击" : @"不点击";
+    tf.text = val;
+    [self applySuccessSegment:seg selected:val];
 }
 
 - (void)runEditor:(NSString *)title
@@ -944,24 +982,12 @@ static UIView *ACAccessoryView(void) {
             [holder addSubview:tag];
             tf.leftView = holder;
             tf.leftViewMode = UITextFieldViewModeAlways;
-            // 「识别成功后点击」做成整块可点的两态按钮（点击 ⇄ 不点击），不用手输 1/0
-            if ([p[0] hasPrefix:@"识别成功后点击"]) {
-                tf.enabled = NO;                  // 不弹键盘，值由按钮同步回 tf.text
+            // 「识图成功后」做成「不点击 / 点击」两个开关，值同步回 tf.text
+            if ([p[0] hasPrefix:@"识图成功后"]) {
+                tf.enabled = NO;                  // 不弹键盘，值由分段开关同步回 tf.text
                 tf.textAlignment = NSTextAlignmentCenter;
-                UIButton *toggle = [UIButton buttonWithType:UIButtonTypeCustom];
-                toggle.tag = kACSuccessToggleTag;
-                toggle.frame = CGRectMake(0, 0, 100, 26);   // 真实尺寸由 applyEditorBoxes: 按白框区设定
-                toggle.backgroundColor = [UIColor whiteColor];
-                toggle.layer.cornerRadius = 5;
-                toggle.layer.borderColor = [UIColor colorWithWhite:0.82 alpha:1].CGColor;
-                toggle.layer.borderWidth = 0.5;
-                toggle.titleLabel.font = [UIFont boldSystemFontOfSize:13];
-                [toggle setTitleColor:ACInk forState:UIControlStateNormal];
-                [toggle setTitle:[NSString stringWithFormat:@"%@  ⇄", p[1]] forState:UIControlStateNormal];
-                [toggle addTarget:self action:@selector(successClickToggleTapped:)
-                         forControlEvents:UIControlEventTouchUpInside];
-                toggle.accessibilityIdentifier = @"LBB5_AC_SUCCESS_TOGGLE";
-                [tf addSubview:toggle];
+                UIView *seg = [self buildSuccessSegmentWithValue:p[1]];
+                [tf addSubview:seg];
             }
         }];
     }
@@ -2048,11 +2074,13 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
         UIImage *shot = [rec screenshot];
         NSString *b64 = [rec templateBase64ForRect:r image:shot];
         if (b64.length) {
+            // 新模板自动覆盖原模板，不再累积多张，也无需「清空所有模板」
+            [a.imageBase64 removeAllObjects];
             [a.imageBase64 addObject:b64];
             [[ACConfig shared] saveCurrentIfNeeded];
             [[ACFloatingPanel shared] flashToast:[NSString stringWithFormat:
-                @"模板已保存（%.0f×%.0f pt，共 %lu 张）\n请用「识图测试」验证，别只框纯色",
-                r.size.width, r.size.height, (unsigned long)a.imageBase64.count]];
+                @"模板已替换（%.0f×%.0f pt），新模板自动覆盖原模板\n请用「识图测试」验证，别只框纯色",
+                r.size.width, r.size.height]];
         } else {
             [[ACFloatingPanel shared] flashToast:@"截屏失败，请重新框选一次（区域别太小）"];
         }
@@ -2103,7 +2131,7 @@ static const NSInteger kACColorHalf = 6;    // 13×13 格，中心为第 6 格
                     a.hasCoordinate = YES;
                 }
                 // 识别类动作给一套开箱即用的默认值：
-                // 识别成功后点击、阈值别太高（0.85 的 NCC 在真实屏幕上几乎永远达不到）、中文走精确档
+                // 识图成功后点击、阈值别太高（0.85 的 NCC 在真实屏幕上几乎永远达不到）、中文走精确档
                 if (a.type == ACActionTypeFindText || a.type == ACActionTypeFindImage ||
                     a.type == ACActionTypeFindColor) {
                     a.clickTargetOnSuccess = YES;
@@ -2220,7 +2248,7 @@ static NSArray *ACColorsFromString(NSString *s) {
             break;
         case ACActionTypeFindText:
             add(@"要识别的文字(逗号分隔)", [a.texts componentsJoinedByString:@","]);
-            add(@"识别成功后点击(点击/不点击)", a.clickTargetOnSuccess ? @"点击" : @"不点击");
+            add(@"识图成功后", a.clickTargetOnSuccess ? @"点击" : @"不点击");
             add(@"精确模式(1=精确 0=快速)", a.preciseText ? @"1" : @"0");
             add(@"相似度(0~1)", [NSString stringWithFormat:@"%.2f", a.similarity]);
             add(@"识别区域(x,y,w,h;...)", ACRectsToString(a.regions));
@@ -2229,12 +2257,12 @@ static NSArray *ACColorsFromString(NSString *s) {
             add(@"识色坐标(x,y;x,y)", ACPointsToString(a.colorPoints));
             add(@"目标颜色(十六进制,逗号分隔)", ACColorsToString(a.colorValues));
             add(@"相似度(0~1)", [NSString stringWithFormat:@"%.2f", a.similarity]);
-            add(@"识别成功后点击(点击/不点击)", a.clickTargetOnSuccess ? @"点击" : @"不点击");
+            add(@"识图成功后", a.clickTargetOnSuccess ? @"点击" : @"不点击");
             break;
         case ACActionTypeFindImage:
             add(@"识别区域(x,y,w,h;...)", ACRectsToString(a.regions));
             add(@"相似度(0~1)", [NSString stringWithFormat:@"%.2f", a.similarity]);
-            add(@"识别成功后点击(点击/不点击)", a.clickTargetOnSuccess ? @"点击" : @"不点击");
+            add(@"识图成功后", a.clickTargetOnSuccess ? @"点击" : @"不点击");
             break;
         case ACActionTypeRecord:
             add(@"回放倍数(1=原速)", [NSString stringWithFormat:@"%.2f", a.playbackSpeed]);
@@ -2357,20 +2385,20 @@ static NSArray *ACColorsFromString(NSString *s) {
                     }]];
             }
             if (a.type == ACActionTypeFindImage) {
-                [ac addAction:[ACCompactAction actionWithTitle:@"屏幕框选图案做模板" style:UIAlertActionStyleDefault
+                [ac addAction:[ACCompactAction actionWithTitle:@"框选图案识别" style:UIAlertActionStyleDefault
                     handler:^(ACCompactAction *t) {
                         commitFields();
                         [ac dismissViewControllerAnimated:YES completion:^{
                             [weak pickRect:^(CGRect r) { [weak captureTemplateInRect:r forAction:a index:idx]; }];
                         }];
                     }]];
-                [ac addAction:[ACCompactAction actionWithTitle:@"屏幕选区域中心" style:UIAlertActionStyleDefault
+                [ac addAction:[ACCompactAction actionWithTitle:@"框选识图区域" style:UIAlertActionStyleDefault
                     handler:^(ACCompactAction *t) {
                         commitFields();
                         [ac dismissViewControllerAnimated:YES completion:^{
-                            [weak pickPoint:^(CGPoint p) {
-                                [a.regions addObject:[NSValue valueWithCGRect:
-                                    CGRectMake(p.x - 50, p.y - 50, 100, 100)]];
+                            [weak pickRect:^(CGRect r) {
+                                [a.regions removeAllObjects];
+                                [a.regions addObject:[NSValue valueWithCGRect:r]];
                                 [[ACConfig shared] saveCurrentIfNeeded];
                                 [weak editActionFull:a index:idx];
                             }];
@@ -2381,18 +2409,11 @@ static NSArray *ACColorsFromString(NSString *s) {
                         commitFields();
                         [weak testRecognitionForAction:a index:idx alert:ac specCount:spec];
                     }]];
-                [ac addAction:[ACCompactAction actionWithTitle:@"清空所有模板" style:UIAlertActionStyleDestructive
-                    handler:^(ACCompactAction *t) {
-                        [a.imageBase64 removeAllObjects];
-                        [a.regions removeAllObjects];
-                        [[ACConfig shared] saveCurrentIfNeeded];
-                        [weak reload];
-                        [[ACFloatingPanel shared] flashToast:@"模板已清空，可以重新框选"];
-                    }]];
                 [ac addAction:[ACCompactAction actionWithTitle:@"从剪贴板导入" style:UIAlertActionStyleDefault
                     handler:^(ACCompactAction *t) {
                         NSString *s = [UIPasteboard generalPasteboard].string ?: @"";
                         if (s.length > 20) {
+                            [a.imageBase64 removeAllObjects];
                             [a.imageBase64 addObject:s];
                             [[ACConfig shared] saveCurrentIfNeeded];
                         }
@@ -2488,7 +2509,7 @@ static NSArray *ACColorsFromString(NSString *s) {
                         }];
                     }]];
             }
-            // —— 排序 / 复制 / 删除 ——
+            // —— 复制 / 导出（上移/下移/删除已在动作列表右滑菜单，不再重复） ——
             [ac addAction:[ACCompactAction actionWithTitle:@"复制此动作" style:UIAlertActionStyleDefault
                 handler:^(ACCompactAction *t) {
                     ACAction *copy = [ACAction actionWithDictionary:[a toDictionary]];
@@ -2498,13 +2519,69 @@ static NSArray *ACColorsFromString(NSString *s) {
                         [weak reload];
                     }
                 }]];
-            [ac addAction:[ACCompactAction actionWithTitle:@"上移" style:UIAlertActionStyleDefault
-                handler:^(ACCompactAction *t) { [weak moveUp:idx]; }]];
-            [ac addAction:[ACCompactAction actionWithTitle:@"下移" style:UIAlertActionStyleDefault
-                handler:^(ACCompactAction *t) { [weak moveDown:idx]; }]];
-            [ac addAction:[ACCompactAction actionWithTitle:@"删除此动作" style:UIAlertActionStyleDestructive
-                handler:^(ACCompactAction *t) { [weak deleteAt:idx]; }]];
+            [ac addAction:[ACCompactAction actionWithTitle:@"导出当前配置" style:UIAlertActionStyleDefault
+                handler:^(ACCompactAction *t) { [weak exportCurrentConfig]; }]];
         }];
+}
+
+#pragma mark - 导出当前配置（复制 JSON / 存到文件）
+
+- (void)exportCurrentConfig {
+    [self exportCurrentConfigInWindow:_host];
+}
+
+- (void)exportCurrentConfigInWindow:(UIWindow *)window {
+    ACConfig *cfg = [ACConfig shared];
+    [cfg saveCurrentIfNeeded];
+    NSString *json = [cfg currentConfigJSONString];
+    if (!json.length) {
+        [[ACFloatingPanel shared] flashToast:@"当前配置序列化失败"];
+        return;
+    }
+    ACCompactAlert *ex = [ACCompactAlert alertControllerWithTitle:@"导出当前配置"
+        message:@"包含动作列表、整体次数与每轮间隔"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [ex addAction:[ACCompactAction actionWithTitle:@"复制配置 JSON 到剪贴板"
+        style:UIAlertActionStyleDefault handler:^(ACCompactAction *a) {
+            [UIPasteboard generalPasteboard].string = json;
+            [[ACFloatingPanel shared] flashToast:
+                [NSString stringWithFormat:@"当前配置 JSON 已复制（%lu 个动作）",
+                 (unsigned long)cfg.actions.count]];
+        }]];
+    [ex addAction:[ACCompactAction actionWithTitle:@"分享 / 存到文件"
+        style:UIAlertActionStyleDefault handler:^(ACCompactAction *a) {
+            [self shareCurrentConfigJSON:json inWindow:window];
+        }]];
+    [ex addAction:[ACCompactAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [ex presentFromWindow:window completion:nil];
+}
+
+- (void)shareCurrentConfigJSON:(NSString *)json inWindow:(UIWindow *)window {
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.dateFormat = @"yyyyMMdd_HHmm";
+    NSString *fn = [NSString stringWithFormat:@"自动点击器_当前配置_%@.json", [df stringFromDate:[NSDate date]]];
+    NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"ACExport"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                                    withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *path = [dir stringByAppendingPathComponent:fn];
+    if (![[json dataUsingEncoding:NSUTF8StringEncoding] writeToFile:path options:NSDataWritingAtomic error:nil]) {
+        [[ACFloatingPanel shared] flashToast:@"导出文件失败，请改用复制到剪贴板"];
+        return;
+    }
+    UIViewController *root = window.rootViewController;
+    if (!root) {
+        [[ACFloatingPanel shared] flashToast:@"无法打开分享面板，请改用复制到剪贴板"];
+        return;
+    }
+    UIActivityViewController *av = [[UIActivityViewController alloc]
+        initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
+    if (av.popoverPresentationController) {
+        av.popoverPresentationController.sourceView = root.view;
+        av.popoverPresentationController.sourceRect =
+            CGRectMake(CGRectGetMidX(root.view.bounds), CGRectGetMidY(root.view.bounds), 1, 1);
+        av.popoverPresentationController.permittedArrowDirections = 0;
+    }
+    [root presentViewController:av animated:YES completion:nil];
 }
 
 static BOOL ACOnSuccessFromString(NSString *s) {
@@ -2636,7 +2713,7 @@ static BOOL ACOnSuccessFromString(NSString *s) {
                          h.center.x, h.center.y, h.score];
                     [m appendString:@"\n"];
                     if (!a.imageBase64.count) {
-                        [m appendString:@"还没有模板：点「屏幕框选图案做模板」做一张。\n"
+                        [m appendString:@"还没有模板：点「框选图案识别」做一张。\n"
                                         @"框选时带上文字/边框，别只框一块纯色。"];
                     } else if (hits.count) {
                         [m appendString:@"已命中，这个阈值可以直接运行。"];
@@ -3022,7 +3099,7 @@ static BOOL ACOnSuccessFromString(NSString *s) {
                          (long)++i, im.size.width, im.size.height]];
     }
     if (!imgs.count) {
-        [[ACFloatingPanel shared] flashToast:@"还没有模板图，先点「屏幕框选图案做模板」"];
+        [[ACFloatingPanel shared] flashToast:@"还没有模板图，先点「框选图案识别」"];
         [self editActionFull:a index:idx];
         return;
     }

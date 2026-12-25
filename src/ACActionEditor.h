@@ -6,4 +6,5 @@
 @interface ACActionEditor : NSObject
 + (instancetype)shared;
 - (void)showInWindow:(UIWindow *)window;
+- (void)exportCurrentConfigInWindow:(UIWindow *)window;
 @end

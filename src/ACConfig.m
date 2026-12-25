@@ -252,22 +252,33 @@ AC_STR_PROP(_defaultScriptName,     DefaultScriptName,     kACKeyDefaultScript)
 
 #pragma mark - 自动保存 / 恢复
 
+// 当前配置的完整字典：落盘与导出共用同一份内容，避免两处字段漂移
+- (NSDictionary *)currentConfigDictionary {
+    return @{@"格式版本": @(3),
+             @"名称": @"当前配置",
+             @"整体执行次数": @(_overallRepeat),
+             @"每轮间隔毫秒": @(_roundIntervalMs),
+             @"自动停止关键词": [self stopKeywordArray],
+             @"停止检测间隔毫秒": @(_autoStopCheckMs),
+             @"动作失败重试次数": @(_actionRetryCount),
+             @"动作重试间隔毫秒": @(_actionRetryIntervalMs),
+             @"单动作超时毫秒": @(_actionTimeoutMs),
+             @"动作失败后继续": @(_skipFailedAction),
+             @"动作列表": [ACAction dictionariesFromActions:_actions]};
+}
+
+- (NSString *)currentConfigJSONString {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:[self currentConfigDictionary]
+                                                   options:NSJSONWritingPrettyPrinted error:nil];
+    return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"";
+}
+
 // 【v13】编辑即落盘：不再受「启动时恢复上次配置」开关门闩，
 // 杜绝"改完动作退出再进配置就没了"。只有写盘失败才打日志。
 - (void)saveCurrentIfNeeded {
     NSString *path = [[self scriptsDirectory] stringByAppendingPathComponent:kACCurrentConfigFile];
-    NSDictionary *root = @{@"格式版本": @(3),
-                           @"名称": @"当前配置",
-                           @"整体执行次数": @(_overallRepeat),
-                           @"每轮间隔毫秒": @(_roundIntervalMs),
-                           @"自动停止关键词": [self stopKeywordArray],
-                           @"停止检测间隔毫秒": @(_autoStopCheckMs),
-                           @"动作失败重试次数": @(_actionRetryCount),
-                           @"动作重试间隔毫秒": @(_actionRetryIntervalMs),
-                           @"单动作超时毫秒": @(_actionTimeoutMs),
-                           @"动作失败后继续": @(_skipFailedAction),
-                           @"动作列表": [ACAction dictionariesFromActions:_actions]};
-    NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
+    NSData *data = [NSJSONSerialization dataWithJSONObject:[self currentConfigDictionary]
+                                                   options:0 error:nil];
     NSError *err = nil;
     if (!data || ![data writeToFile:path options:NSDataWritingAtomic error:&err]) {
         ACLog(@"当前配置落盘失败：%@", err.localizedDescription);
