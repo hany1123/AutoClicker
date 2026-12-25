@@ -11,6 +11,7 @@
 #import "ACActionEditor.h"
 #import "ACOriginalBridge.h"
 #import "ACScriptManager.h"
+#import "ACUpdater.h"
 #import <objc/runtime.h>
 
 typedef void (^ACRowAction)(UIView *control);
@@ -68,7 +69,7 @@ static char kACFieldKey;
     ACApplyBlueGradient(header);
     [_panel addSubview:header];
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16, 0, w - 78, 46)];
-    title.text = @"连点器 5.0 · 设置";
+    title.text = @"自动点击器 · V1正式版";
     title.font = [UIFont boldSystemFontOfSize:16];
     title.textColor = ACOnTheme;
     [header addSubview:title];
@@ -494,27 +495,43 @@ static char kACFieldKey;
     [self switchRow:@"触摸轨迹显示" on:c.touchTrail changed:^(UIView *v) { [ACConfig shared].touchTrail = [(UISwitch *)v isOn]; }];
     [self switchRow:@"触摸轨迹圆环" on:c.touchRing changed:^(UIView *v) { [ACConfig shared].touchRing = [(UISwitch *)v isOn]; }];
 
-    [self section:@"⑥  说明"];
-    UILabel *note = [[UILabel alloc] initWithFrame:CGRectMake(12, _y, [self rowWidth], 268)];
-    note.numberOfLines = 0;
-    note.font = [UIFont systemFontOfSize:11];
-    note.textColor = ACPanelMuted;
-#ifdef AC_NO_SYSTEM_HOOKS
-    NSString *stopChannels = @"本档（无系统挂钩）急停三通道：音量键 / 点悬浮球 / 长按悬浮球；屏幕三连击、广告加速、拦截跳转均在完整版生效。";
-#else
-    NSString *stopChannels = @"定时启动/停止填 HH:MM（如 08:30）。急停四通道：音量键 / 点悬浮球 / 长按悬浮球 / 屏幕三连击。";
-#endif
-    note.text = [NSString stringWithFormat:
-                 @"【动作】9 种动作（点击/双击/长按/滑动/等待/识图/识色/识字/录制），可屏幕选点、设执行次数与间隔。\n"
-                 "【手机端识别】识图用「屏幕框选图案做模板」拖一下截模板；识色用「屏幕取色」点一下自动填坐标和颜色；识字用「识字测试」查看屏幕认到的原文。\n"
-                 "【脚本】另存 / 加载 / 改名 / 删除 / 导入导出；左滑快捷设默认、自启、删除，右滑快速加载；「默认配置」启动时自动载入。\n"
-                 "【容错循环】动作没命中会自动重试，仍失败就跳过继续，下一轮从头再来，不会因单个动作停摆。\n"
-                 "【自动停止】屏幕出现「自动停止关键词」即全局急停。识字支持 * 通配（解锁第*天，*=1~30）。\n"
-                 "【悬浮球】拖到左右边缘停留几秒后收成白色长条，点长条展开；延迟时间可自定义。\n"
-                 "%@\n"
-                 "若出现触摸拦截：打开「无 UI 模式」并重启 App；无 UI 时连按 3 次音量键可唤出设置。", stopChannels];
-    [_scroll addSubview:note];
-    _y += 275;
+    [self section:@"⑥  关于与更新"];
+    [self buttonRow:[NSString stringWithFormat:@"检查更新（当前 %@ · GitHub 发行版）", [ACUpdater currentVersion]]
+        action:^(UIView *v) {
+            [[ACFloatingPanel shared] flashToast:@"正在检查 GitHub 发行版…"];
+            [ACUpdater checkUpdateWithCompletion:^(NSString *latestTag, NSString *releaseURL,
+                                                   BOOL hasUpdate, NSString *errorText) {
+                NSString *msg;
+                if (errorText.length) {
+                    msg = [NSString stringWithFormat:@"%@\n\n当前版本：%@\n开源地址：%@",
+                           errorText, [ACUpdater currentVersion], [ACUpdater repoURL]];
+                } else if (hasUpdate) {
+                    msg = [NSString stringWithFormat:@"发现新版本：%@\n当前版本：%@\n点击下方「前往发行版」查看更新说明并获取新产物。",
+                           latestTag, [ACUpdater currentVersion]];
+                } else {
+                    msg = [NSString stringWithFormat:@"已是最新正式版（%@）\nGitHub 发行版：%@",
+                           [ACUpdater currentVersion], latestTag];
+                }
+                UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"自动更新"
+                    message:msg preferredStyle:UIAlertControllerStyleAlert];
+                [ac addAction:[UIAlertAction actionWithTitle:@"前往发行版" style:UIAlertActionStyleDefault
+                    handler:^(UIAlertAction *a) { [ACUpdater openURL:releaseURL]; }]];
+                [ac addAction:[UIAlertAction actionWithTitle:@"复制开源地址" style:UIAlertActionStyleDefault
+                    handler:^(UIAlertAction *a) { [UIPasteboard generalPasteboard].string = [ACUpdater repoURL]; }]];
+                [ac addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+                UIWindow *w = _host ?: [UIApplication sharedApplication].keyWindow;
+                [w.rootViewController presentViewController:ac animated:YES completion:^{ ACApplyAlertTint(ac); }];
+            }];
+        }];
+    [self buttonRow:[NSString stringWithFormat:@"开源地址：%@", [ACUpdater repoURL]]
+        action:^(UIView *v) { [ACUpdater openURL:[ACUpdater repoURL]]; }];
+    UILabel *disclaimer = [[UILabel alloc] initWithFrame:CGRectMake(12, _y, [self rowWidth], 96)];
+    disclaimer.numberOfLines = 0;
+    disclaimer.font = [UIFont systemFontOfSize:11];
+    disclaimer.textColor = ACPanelMuted;
+    disclaimer.text = @"免责声明：本插件为开源自动化辅助工具，仅供个人学习与合法合规场景使用。请勿用于违反应用服务条款、平台规则或法律法规的用途；使用产生的一切后果与账号风险由使用者自行承担。插件不收费、不收集或上传任何个人数据，更新仅从 GitHub 官方发行版检查。";
+    [_scroll addSubview:disclaimer];
+    _y += 104;
 }
 
 - (void)editActions {
