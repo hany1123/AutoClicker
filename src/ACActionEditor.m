@@ -835,6 +835,7 @@ static UIView *ACAccessoryView(void) {
 // 白框里只放真正要填写 / 已填写的值。
 #define kACTagW 80.0
 #define kACEditorBoxTag 77101
+#define kACSuccessToggleTag 77102
 
 // 白框必须等 UIAlertController 完成布局后再画。
 // v14 真机翻车原因：配置阶段 tf.bounds 还是 0，代码硬编码宽度 238，
@@ -855,8 +856,15 @@ static UIView *ACAccessoryView(void) {
         }
         // 白框左缘比文字起点(tagW)再退 6pt，值不再紧贴框边；右缘仍留 4pt 余量
         CGFloat boxX = MAX(0.0, tagW - 6.0);
-        UIView *box = [[UIView alloc] initWithFrame:
-            CGRectMake(boxX, 1, MAX(20.0, w - boxX - 4), MAX(10.0, h - 2))];
+        CGRect boxRect = CGRectMake(boxX, 1, MAX(20.0, w - boxX - 4), MAX(10.0, h - 2));
+        UIButton *toggle = [tf viewWithTag:kACSuccessToggleTag];
+        if ([toggle isKindOfClass:[UIButton class]]) {
+            // 两态切换按钮本身就是白框，铺满值区，整块可点
+            toggle.frame = boxRect;
+            toggle.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            continue;
+        }
+        UIView *box = [[UIView alloc] initWithFrame:boxRect];
         box.tag = kACEditorBoxTag;
         box.backgroundColor = [UIColor whiteColor];
         box.layer.cornerRadius = 5;
@@ -869,10 +877,19 @@ static UIView *ACAccessoryView(void) {
     }
 }
 
-- (void)toggleSuccessClick:(UITapGestureRecognizer *)g {
-    UITextField *tf = (UITextField *)g.view;
+// 真实 UIButton 两态切换：UITextField enabled=NO 时手势常被 UIKit 吞掉，必须用按钮接收点击
+- (void)successClickToggleTapped:(UIButton *)btn {
+    UITextField *tf = (UITextField *)btn.superview;
     if (![tf isKindOfClass:[UITextField class]]) return;
-    tf.text = [tf.text isEqualToString:@"点击"] ? @"不点击" : @"点击";
+    NSString *next = [tf.text isEqualToString:@"点击"] ? @"不点击" : @"点击";
+    tf.text = next;
+    [btn setTitle:[NSString stringWithFormat:@"%@  ⇄", next] forState:UIControlStateNormal];
+    btn.backgroundColor = [UIColor colorWithRed:0.86 green:0.94 blue:1.0 alpha:1];
+    __weak typeof(btn) weakBtn = btn;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        weakBtn.backgroundColor = [UIColor whiteColor];
+    });
 }
 
 - (void)runEditor:(NSString *)title
@@ -927,21 +944,24 @@ static UIView *ACAccessoryView(void) {
             [holder addSubview:tag];
             tf.leftView = holder;
             tf.leftViewMode = UITextFieldViewModeAlways;
-            // 「识别成功后点击」做成点击/不点击两态切换，不用手输 1/0
+            // 「识别成功后点击」做成整块可点的两态按钮（点击 ⇄ 不点击），不用手输 1/0
             if ([p[0] hasPrefix:@"识别成功后点击"]) {
-                tf.enabled = NO;
-                tf.userInteractionEnabled = YES;
+                tf.enabled = NO;                  // 不弹键盘，值由按钮同步回 tf.text
                 tf.textAlignment = NSTextAlignmentCenter;
-                UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
-                    initWithTarget:self action:@selector(toggleSuccessClick:)];
-                [tf addGestureRecognizer:tap];
-                UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 34, 28)];
-                hint.text = @"⇄切换";
-                hint.font = [UIFont systemFontOfSize:10];
-                hint.textColor = [UIColor colorWithWhite:0.45 alpha:1];
-                hint.textAlignment = NSTextAlignmentRight;
-                tf.rightView = hint;
-                tf.rightViewMode = UITextFieldViewModeAlways;
+                UIButton *toggle = [UIButton buttonWithType:UIButtonTypeCustom];
+                toggle.tag = kACSuccessToggleTag;
+                toggle.frame = CGRectMake(0, 0, 100, 26);   // 真实尺寸由 applyEditorBoxes: 按白框区设定
+                toggle.backgroundColor = [UIColor whiteColor];
+                toggle.layer.cornerRadius = 5;
+                toggle.layer.borderColor = [UIColor colorWithWhite:0.82 alpha:1].CGColor;
+                toggle.layer.borderWidth = 0.5;
+                toggle.titleLabel.font = [UIFont boldSystemFontOfSize:13];
+                [toggle setTitleColor:ACInk forState:UIControlStateNormal];
+                [toggle setTitle:[NSString stringWithFormat:@"%@  ⇄", p[1]] forState:UIControlStateNormal];
+                [toggle addTarget:self action:@selector(successClickToggleTapped:)
+                         forControlEvents:UIControlEventTouchUpInside];
+                toggle.accessibilityIdentifier = @"LBB5_AC_SUCCESS_TOGGLE";
+                [tf addSubview:toggle];
             }
         }];
     }
